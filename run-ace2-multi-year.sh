@@ -41,7 +41,9 @@ set -e
 # Resumable: a re-run skips a year whose restart.nc already exists, or whose
 # postprocessed file is already flushed to the external drive.
 #
-# Usage: run-ace2-multi-year.sh <ITERATION>   (e.g. 80001; batch.sh loops over these)
+# Usage: ACE2_MACHINE=<machine> run-ace2-multi-year.sh <ITERATION>
+#   (e.g. 80001; batch.sh / batch-pm-gpu.sh loop over these). Run from the
+#   repo root. Paths and machine quirks come from machines/<machine>.sh.
 #
 # Everything a run archives lives under one folder per ITERATION:
 #
@@ -61,18 +63,20 @@ START_YEAR=1980
 END_YEAR=2022
 SPINUP_STEPS=124       # 1979-12-01T00:00:00 -> 1980-01-01T00:00:00 (31 days of December)
 
-EXTERNAL_MOUNT="/Volumes/ACE2-ERA5"
-EXTERNAL_DIR="${EXTERNAL_MOUNT}/ace2-era5"
+# Machine-specific paths and settings (ACE2_ROOT, EXTERNAL_DIR, FME_ENV, ...).
+source "$(dirname "$0")/machines/${ACE2_MACHINE:?set ACE2_MACHINE to a file in machines/, e.g. pm-gpu}.sh"
 
-if [ ! -d "$EXTERNAL_MOUNT" ]; then
+if [ -n "$EXTERNAL_MOUNT" ] && [ ! -d "$EXTERNAL_MOUNT" ]; then
   echo "ERROR: external drive not mounted at $EXTERNAL_MOUNT" >&2
   exit 1
 fi
 
-source /Users/cmz5202/miniconda3/etc/profile.d/conda.sh
-conda activate ace2
+ace2_activate
+# fme makes summary plots; with an X-forwarded DISPLAY (e.g. inherited by a
+# batch job from the login node) matplotlib picks an X backend and hangs.
+export MPLBACKEND=Agg
 
-EXPERIMENT_DIR="/Users/cmz5202/Software/HyperFORMANCE/ace2-era5/output/pressure_level_${ITERATION}"
+EXPERIMENT_DIR="${ACE2_ROOT}/output/pressure_level_${ITERATION}"
 SPINUP_DIR="${EXPERIMENT_DIR}/spinup"
 EXTERNAL_RUN_DIR="${EXTERNAL_DIR}/run_${ITERATION}"
 EXTERNAL_OUTPUT_DIR="${EXTERNAL_RUN_DIR}/output"
@@ -89,7 +93,7 @@ if ! { touch "${EXTERNAL_RUN_DIR}/.write_test" && rm -f "${EXTERNAL_RUN_DIR}/.wr
 fi
 
 # --- Make sure forcing data covers the whole requested span before starting ---
-FORCING_DIR="/Users/cmz5202/Software/HyperFORMANCE/ace2-era5/data/forcing_data"
+FORCING_DIR="${ACE2_ROOT}/data/forcing_data"
 missing_forcing=""
 for year in $(seq "$START_YEAR" "$END_YEAR"); do
   [ -f "${FORCING_DIR}/forcing_${year}.nc" ] || missing_forcing="${missing_forcing} ${year}"
@@ -101,12 +105,15 @@ fi
 
 # --- Make an ensemble member: perturbed copy of ic_1979.nc for the spin-up ---
 # Only generated once per ITERATION, so a resumed run keeps the same member.
-IC_DIR="/Users/cmz5202/Software/HyperFORMANCE/ace2-era5/data/initial_conditions"
+IC_DIR="${ACE2_ROOT}/data/initial_conditions"
 IC_PATH="${IC_DIR}/ic_1979_v${ITERATION}.nc"
 if [ -f "$IC_PATH" ]; then
   echo "=== Ensemble member IC already exists: ${IC_PATH} ==="
 else
-  SEED=$(date +%s)
+  # + checksum of the member ID: members launched in the same second
+  # (batch-pm-gpu.sh) must not get the same seed, or they are identical
+  # ensemble members. cksum works for any ID string, numeric or not.
+  SEED=$(( $(date +%s) + $(printf '%s' "$ITERATION" | cksum | cut -d' ' -f1) ))
   echo "=== Making ensemble member IC ${IC_PATH} (seed ${SEED}) ==="
   python3 make_ensemble_member.py "${IC_DIR}/ic_1979.nc" --output "$IC_PATH" --seed "$SEED"
   printf "source: ic_1979.nc\nseed: %s\n" "$SEED" > "${EXTERNAL_IC_DIR}/seed.txt"
@@ -120,10 +127,12 @@ RESOLVED_CONFIG_DIR=$(mktemp -d)
 trap 'rm -rf "$RESOLVED_CONFIG_DIR"' EXIT
 SPINUP_CONFIG="${RESOLVED_CONFIG_DIR}/spinup.yaml"
 
-python3 - "$CONFIG" "$SPINUP_CONFIG" "$SPINUP_DIR" "$SPINUP_STEPS" "$IC_PATH" <<'PY'
+python3 - "$CONFIG" "$SPINUP_CONFIG" "$SPINUP_DIR" "$SPINUP_STEPS" "$IC_PATH" "$ACE2_ROOT" <<'PY'
 import copy, sys, yaml
-src, spinup_out, spinup_dir, spinup_steps, ic_path = sys.argv[1:6]
+src, spinup_out, spinup_dir, spinup_steps, ic_path, root = sys.argv[1:7]
 base = yaml.safe_load(open(src))
+base['checkpoint_path'] = f"{root}/checkpoint/ace2_era5_ckpt.tar"
+base['forcing_loader']['dataset']['data_path'] = f"{root}/data/forcing_data"
 
 # December-1979 spin-up, starting from the perturbed ic_1979_v<ITERATION>.nc,
 # its own folder. We only need its restart.nc, so don't bother writing
@@ -147,7 +156,7 @@ if [ -f "${SPINUP_DIR}/restart.nc" ]; then
   echo "=== Phase 1: spin-up already done, skipping ==="
 else
   echo "=== Phase 1: December 1979 spin-up (${SPINUP_STEPS} steps) ==="
-  KMP_DUPLICATE_LIB_OK=TRUE FME_USE_MPS=1 python3 -m fme.ace.inference "$SPINUP_CONFIG"
+  env $FME_ENV python3 -m fme.ace.inference "$SPINUP_CONFIG"
 fi
 
 # --- Phase 2: one calendar year at a time, postprocessed and flushed before the next ---
@@ -188,10 +197,12 @@ for idx in $(seq 0 $((N_YEARS - 1))); do
   if [ ! -f "$seg/restart.nc" ]; then
     echo "=== Phase 2 year ${year} (${idx}/${N_YEARS}, ${year_steps} steps): running ${seg_name} ==="
     year_config="${RESOLVED_CONFIG_DIR}/${seg_name}.yaml"
-    python3 - "$CONFIG" "$year_config" "$seg" "$prev_restart" "$year_steps" <<'PY'
+    python3 - "$CONFIG" "$year_config" "$seg" "$prev_restart" "$year_steps" "$ACE2_ROOT" <<'PY'
 import sys, yaml
-src, out, exp_dir, restart_path, steps = sys.argv[1:6]
+src, out, exp_dir, restart_path, steps, root = sys.argv[1:7]
 cfg = yaml.safe_load(open(src))
+cfg['checkpoint_path'] = f"{root}/checkpoint/ace2_era5_ckpt.tar"
+cfg['forcing_loader']['dataset']['data_path'] = f"{root}/data/forcing_data"
 cfg['experiment_dir'] = exp_dir
 cfg['n_forward_steps'] = int(steps)
 # restart.nc has a single timestep, so start_indices must be dropped (it
@@ -199,12 +210,19 @@ cfg['n_forward_steps'] = int(steps)
 cfg['initial_condition'] = {'path': restart_path, 'engine': 'netcdf4'}
 yaml.safe_dump(cfg, open(out, 'w'), sort_keys=False)
 PY
-    mkdir -p "${LOCAL_LOG_DIR}/diagnostics/${seg_name}"
-    ./diagnostics_logger.sh 5 "${LOCAL_LOG_DIR}/diagnostics/${seg_name}" &
-    KMP_DUPLICATE_LIB_OK=TRUE FME_USE_MPS=1 python3 -m fme.ace.inference "$year_config"
+    if [ "$USE_DIAGNOSTICS_LOGGER" = 1 ]; then
+      mkdir -p "${LOCAL_LOG_DIR}/diagnostics/${seg_name}"
+      ./diagnostics_logger.sh 5 "${LOCAL_LOG_DIR}/diagnostics/${seg_name}" &
+    fi
+    env $FME_ENV python3 -m fme.ace.inference "$year_config"
   fi
 
   echo "=== Postprocessing ${seg_name} ==="
+  # If POSTPROCESS_LOCK is set (machines/<machine>.sh), hold that lock for the
+  # whole postprocess + NCO block, so members sharing a node take turns at
+  # this memory-heavy step. Empty = no lock.
+  (
+  if [ -n "$POSTPROCESS_LOCK" ]; then flock 9; fi
   python3 postprocess_pressure_levels.py \
     "$seg/autoregressive_predictions.nc" \
     "$FORCING_DIR/" \
@@ -216,11 +234,12 @@ PY
   ncatted -O -a coordinates,,d,, "$seg/output.nc"                # remove some aux coordinates
   # Compress
   # ncks -O -4 -L 1 --qnt_alg=btr --ppc dfl=4 "$seg/output.nc" "$seg/output.nc"
+  ) 9>"${POSTPROCESS_LOCK:-/dev/null}"
 
   echo "=== Flushing ${seg_name} -> ${flushed} ==="
   rsync -a "$seg/output.nc" "$flushed"
-  local_sz=$(stat -f%z "$seg/output.nc")
-  remote_sz=$(stat -f%z "$flushed")
+  local_sz=$(wc -c < "$seg/output.nc" | tr -d ' ')   # portable (BSD/GNU) file size
+  remote_sz=$(wc -c < "$flushed" | tr -d ' ')
   if [ "$local_sz" != "$remote_sz" ]; then
     echo "ERROR: flush size mismatch for ${seg_name} (local $local_sz != external $remote_sz)" >&2
     rm -f "$flushed"   # don't leave a half-trusted copy marked as done
@@ -237,7 +256,7 @@ export PATHTOFILES_OVERRIDE="${EXTERNAL_OUTPUT_DIR}/"
 time bash tempest.sh "$ITERATION"
 unset PATHTOFILES_OVERRIDE
 
-mv -v trajectories.txt.* "$EXTERNAL_TRACKS_DIR"
+mv -v trajectories.txt."${ITERATION}".* "$EXTERNAL_TRACKS_DIR"   # only this member's (others may run concurrently)
 
 # --- Archive logs: diagnostics_logger output, plus fme's own *.log files from
 # EXPERIMENT_DIR (which is about to be deleted). Guarded so a resumed run whose

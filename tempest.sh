@@ -1,23 +1,23 @@
 #!/bin/bash
 
-source /Users/cmz5202/miniconda3/etc/profile.d/conda.sh
-conda activate ace2
+## Machine-specific paths (ACE2_ROOT, TEMPESTEXTREMESDIR) and env activation
+source "$(dirname "$0")/machines/${ACE2_MACHINE:?set ACE2_MACHINE to a file in machines/, e.g. pm-gpu}.sh"
+ace2_activate
 
 ## Unique string (useful for processing multiple data sets in same folder
 UQSTR=ACE2
 
-## Path to TempestExtremes binaries on Derecho
-TEMPESTEXTREMESDIR=/Users/cmz5202/miniconda3/envs/ace2/
+## Path to TempestExtremes binaries: TEMPESTEXTREMESDIR, set in machines/<machine>.sh
 
 ## Topography filter file (needs to be on same grid as PSL, U, V, etc. data
-TOPOFILE=/Users/cmz5202/Software/HyperFORMANCE/ace2-era5/data/forcing_data/forcing_2020.nc
+TOPOFILE=${ACE2_ROOT}/data/forcing_data/forcing_2020.nc
 
 ## If using unstructured CAM-SE ne120 data
 CONNECTFLAG=""
 
 ## Path where files are (override with PATHTOFILES_OVERRIDE env var, e.g. to
 ## point at a directory on an external drive instead of the local output/ tree)
-PATHTOFILES="${PATHTOFILES_OVERRIDE:-/Users/cmz5202/Software/HyperFORMANCE/ace2-era5/output/pressure_level_${1}/}"
+PATHTOFILES="${PATHTOFILES_OVERRIDE:-${ACE2_ROOT}/output/pressure_level_${1}/}"
 
 ## Parallel string
 #PARSTRING="mpiexec"
@@ -33,11 +33,8 @@ touch $FILELISTNAME
 
 find ${PATHTOFILES} -name "*output*.nc" | sort -n >> $FILELISTNAME
 
-# Add static file(s) to each line
-# UNIX
-#sed -e 's?$?;'"${TOPOFILE}"'?' -i $FILELISTNAME
-# MacOS
-sed -i '' "s|$|;${TOPOFILE}|" "$FILELISTNAME"
+# Add static file(s) to each line (no `sed -i`: its syntax differs on BSD/macOS vs GNU)
+sed "s|$|;${TOPOFILE}|" "$FILELISTNAME" > "${FILELISTNAME}.tmp" && mv "${FILELISTNAME}.tmp" "$FILELISTNAME"
 
 ## DEFAULT
 DCU_PSLFOMAG=200.0

@@ -3,7 +3,8 @@
 # Resumable (curl -C -), skips files that already match the remote size.
 set -u
 
-DEST="/Users/cmz5202/Software/HyperFORMANCE/ace2-era5/data/forcing_data"
+source "$(dirname "$0")/machines/${ACE2_MACHINE:?set ACE2_MACHINE to a file in machines/, e.g. pm-gpu}.sh"
+DEST="${ACE2_ROOT}/data/forcing_data"
 BASE="https://huggingface.co/allenai/ACE2-ERA5/resolve/main/forcing_data"
 mkdir -p "$DEST"
 cd "$DEST" || exit 1
@@ -16,7 +17,7 @@ for year in $(seq 1980 2022); do
   [ -z "$remote_size" ] && remote_size=$(curl -sIL "$url" | tr -d '\r' | awk 'tolower($1)=="content-length:"{print $2}' | tail -1)
 
   if [ -f "$f" ]; then
-    local_size=$(stat -f%z "$f")
+    local_size=$(wc -c < "$f" | tr -d ' ')   # portable (BSD/GNU) file size
     if [ -n "$remote_size" ] && [ "$local_size" = "$remote_size" ]; then
       echo "[$(date '+%H:%M:%S')] $f already complete ($local_size bytes), skipping"
       continue
@@ -32,7 +33,7 @@ for year in $(seq 1980 2022); do
     sleep 15
   done
 
-  final_size=$(stat -f%z "$f" 2>/dev/null || echo 0)
+  final_size=$(wc -c < "$f" 2>/dev/null | tr -d ' '); final_size=${final_size:-0}
   if [ -n "$remote_size" ] && [ "$final_size" != "$remote_size" ]; then
     echo "[$(date '+%H:%M:%S')] WARNING: $f size mismatch ($final_size != $remote_size)"
   else

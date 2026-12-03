@@ -24,26 +24,28 @@
 #     real calendar-year boundaries regardless of how many years are
 #     requested - not just when the span happens to be a multiple of 4 years.
 #
-# experiment_dir / n_forward_steps / initial_condition below are placeholders -
-# run-ace2-multi-year.sh rewrites all three into a throwaway config every year
-# and never mutates this file.
-experiment_dir: /Users/cmz5202/Software/HyperFORMANCE/ace2-era5/output/pressure_level_RESOLVED_AT_RUNTIME
+# experiment_dir / n_forward_steps / initial_condition / checkpoint_path /
+# forcing_loader.dataset.data_path below are placeholders -
+# run-ace2-multi-year.sh fills them in (paths from ACE2_ROOT in
+# machines/<machine>.sh) in a throwaway config every year and never mutates
+# this file.
+experiment_dir: ACE2_ROOT/output/pressure_level_RESOLVED_AT_RUNTIME
 n_forward_steps: 1460
 forward_steps_in_memory: 64
-checkpoint_path: /Users/cmz5202/Software/HyperFORMANCE/ace2-era5/checkpoint/ace2_era5_ckpt.tar
+checkpoint_path: ACE2_ROOT/checkpoint/ace2_era5_ckpt.tar
 logging:
   log_to_screen: true
   log_to_wandb: false
   log_to_file: true
   project: ace
 initial_condition:
-  path: /Users/cmz5202/Software/HyperFORMANCE/ace2-era5/data/initial_conditions/ic_1979.nc
+  path: ACE2_ROOT/data/initial_conditions/ic_1979.nc
   start_indices:
     times:
     - '1979-12-01T00:00:00'
 forcing_loader:
   dataset:
-    data_path: /Users/cmz5202/Software/HyperFORMANCE/ace2-era5/data/forcing_data
+    data_path: ACE2_ROOT/data/forcing_data
   num_data_workers: 4
 data_writer:
   save_prediction_files: true

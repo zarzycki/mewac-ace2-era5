@@ -100,22 +100,22 @@ Sustained throughput is ~2.5x faster (below).
 
 ## Machine-specific values in the repo
 
-These are the values currently hardcoded for this machine (see "Porting to a new system" in README.md
-for the full list of places to change when porting):
+The scripts take this machine's values from
+[`machines/mac-studio.sh`](machines/mac-studio.sh); select it with
+`ACE2_MACHINE=mac-studio` (see "Porting to a new system" in README.md):
 
-| Setting | Value on this Mac | Where |
-|---|---|---|
-| Repo root | `/Users/cmz5202/Software/HyperFORMANCE/ace2-era5` | all `*_config.yaml`, run scripts, `tempest.sh`, `download_forcing_1980_2022.sh` |
-| Conda init | `/Users/cmz5202/miniconda3/etc/profile.d/conda.sh` | run scripts, `tempest.sh` |
-| TempestExtremes | `/Users/cmz5202/miniconda3/envs/ace2/` (`TEMPESTEXTREMESDIR`) | `tempest.sh` |
-| External archive drive | `/Volumes/ACE2-ERA5` (`EXTERNAL_MOUNT`), runs under `/Volumes/ACE2-ERA5/ace2-era5/run_<ID>/` | `run-ace2-multi-year.sh` |
-| Inference env vars | `KMP_DUPLICATE_LIB_OK=TRUE FME_USE_MPS=1` | run scripts |
+| Setting | Value on this Mac |
+|---|---|
+| `ACE2_ROOT` (holds `checkpoint/`, `data/`, `output/`) | `/Users/cmz5202/Software/HyperFORMANCE/ace2-era5` |
+| Conda init (`ace2_activate`) | `/Users/cmz5202/miniconda3/etc/profile.d/conda.sh`, env `ace2` |
+| `TEMPESTEXTREMESDIR` | `/Users/cmz5202/miniconda3/envs/ace2/` |
+| `EXTERNAL_MOUNT` / `EXTERNAL_DIR` | `/Volumes/ACE2-ERA5`, runs under `/Volumes/ACE2-ERA5/ace2-era5/run_<ID>/` |
+| `FME_ENV` | `KMP_DUPLICATE_LIB_OK=TRUE FME_USE_MPS=1` |
+| `USE_DIAGNOSTICS_LOGGER` | `1` |
 
-macOS/BSD-specific commands in the scripts:
+Still hardcoded outside `machines/mac-studio.sh`:
 
-- `stat -f%z` (file size) in `run-ace2-multi-year.sh` and
-  `download_forcing_1980_2022.sh`
-- `sed -i ''` in `tempest.sh` (a commented-out GNU form sits next to it)
+- Absolute paths in the standalone `*_config.yaml` files (see README.md)
 - `WHICHSED="gsed"` in `analysis/traj/rename_start.sh`
 - `macmon` and `ps -M` in `diagnostics_logger.sh`
 

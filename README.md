@@ -12,8 +12,11 @@
 | `postprocess_pressure_levels.py` | derives `PSL`, `U850`, `V850`, `Z300`, `T400`, `TPW`, etc. from a predictions file |
 | `make_ensemble_member.py` | perturbs an IC file into an ensemble member |
 | `run-ace2-single-year.sh` | one ensemble member, one year (2020): perturb IC -> infer -> postprocess -> track |
-| `run-ace2-multi-year.sh` | one ensemble member, 1980-2022, a year at a time, archived to an external drive |
-| `batch.sh` | loops `run-ace2-multi-year.sh` over a range of ensemble member IDs |
+| `run-ace2-multi-year.sh` | one ensemble member, 1980-2022, a year at a time, archived to `EXTERNAL_DIR` |
+| `batch.sh` | loops `run-ace2-multi-year.sh` over a range of ensemble member IDs, one after another |
+| `batch-pm-gpu.sh` | SLURM job for Perlmutter GPU: several members at once, one per GPU |
+| `machines/<machine>.sh` | per-machine paths and settings (`mac-studio`, `pm-gpu`), selected with `ACE2_MACHINE` |
+| `README-mac.md`, `README-pm-gpu.md` | per-machine notes |
 | `tempest.sh` | TempestExtremes `DetectNodes` + `StitchNodes` TC tracking |
 | `download_forcing_1980_2022.sh` | resumable download of the 1980-2022 forcing files |
 | `diagnostics_logger.sh` | per-run resource/GPU logger (platform-specific, see the system README) |
@@ -82,6 +85,8 @@ snapshot.
 ### Config
 
 Configs follow the `inference_config.yaml` template shipped in the HF repo.
+The run scripts fill in paths from `machines/<machine>.sh` (see "Porting to
+a new system"). To run a config by hand, note that
 `fme` needs absolute paths, so **every `*_config.yaml` in this repo must be
 edited to point at your checkout**. For example,
 `smoke_test_config.yaml`:
@@ -409,7 +414,9 @@ in the script documents it fully. In outline:
 - **Resumable:** years with an existing `restart.nc` or flushed output are
   skipped.
 
-`batch.sh` loops this over a range of member IDs.
+`batch.sh` loops this over a range of member IDs, one after another.
+`batch-pm-gpu.sh` is the Perlmutter SLURM job that runs several members at
+once, one per GPU (see `README-pm-gpu.md`).
 
 ## Tropical cyclone tracking: `tempest.sh <ID>`
 
@@ -443,27 +450,42 @@ Inputs and outputs are set by variables at the top of each script.
 
 ## Porting to a new system
 
-Create `README-<system>.md` for the new machine and record what's specific
-to it: hardware, install workarounds, environment variables, paths, and
-throughput. Then check these places, which currently hold machine-specific
-values (`README-mac.md` lists the Mac's):
+Supported machines each have a settings file in `machines/` and a
+`README-<machine>.md`:
 
-- **Absolute paths** in every `*_config.yaml` (`experiment_dir`,
-  `checkpoint_path`, `initial_condition.path`,
-  `forcing_loader.dataset.data_path`).
-- **Absolute paths** in `run-ace2-single-year.sh`, `run-ace2-multi-year.sh`,
-  `tempest.sh` (`TEMPESTEXTREMESDIR`, `TOPOFILE`, `PATHTOFILES`), and
-  `download_forcing_1980_2022.sh` (`DEST`).
-- **Conda activation**: `source <conda>/etc/profile.d/conda.sh` in the run
-  scripts and `tempest.sh`.
-- **External archive drive**: `EXTERNAL_MOUNT` in `run-ace2-multi-year.sh`.
-- **Backend env vars**: the run scripts prefix inference with
-  `KMP_DUPLICATE_LIB_OK=TRUE FME_USE_MPS=1` (Mac/MPS). On CUDA, drop
-  `FME_USE_MPS`.
-- **BSD vs GNU tools**: `stat -f%z` (GNU: `stat -c%s`) in
-  `run-ace2-multi-year.sh` and `download_forcing_1980_2022.sh`; `sed -i ''`
-  (GNU: `sed -i`) in `tempest.sh`; `WHICHSED` in
-  `analysis/traj/rename_start.sh`.
-- **`diagnostics_logger.sh`** uses `macmon` and `ps -M`, which are
-  macOS-only. On another platform, replace it (e.g. with `nvidia-smi`
-  logging) or remove the calls from the run scripts.
+| `ACE2_MACHINE` | Machine | Notes |
+|---|---|---|
+| `mac-studio` | Mac Studio, Apple Silicon (MPS) | [`README-mac.md`](README-mac.md) |
+| `pm-gpu` | NERSC Perlmutter GPU (A100) | [`README-pm-gpu.md`](README-pm-gpu.md) |
+
+The run scripts, `tempest.sh` and `download_forcing_1980_2022.sh` source
+`machines/${ACE2_MACHINE}.sh` and stop if `ACE2_MACHINE` is unset. Run them
+from the repo root, e.g.
+`ACE2_MACHINE=pm-gpu bash run-ace2-multi-year.sh 80001`.
+
+To add a machine, copy one of the files in `machines/` and set:
+
+- `ACE2_ROOT`: the directory holding `checkpoint/`, `data/` and `output/`.
+  The run scripts write these paths into the fme configs they generate.
+- `EXTERNAL_MOUNT` / `EXTERNAL_DIR`: where `run-ace2-multi-year.sh` archives
+  each member. Leave `EXTERNAL_MOUNT` empty if there is no drive to check.
+- `TEMPESTEXTREMESDIR`: directory whose `bin/` holds `DetectNodes` and
+  `StitchNodes`.
+- `FME_ENV`: environment variables for `fme.ace.inference`
+  (`KMP_DUPLICATE_LIB_OK=TRUE FME_USE_MPS=1` on Mac/MPS, empty on CUDA).
+- `USE_DIAGNOSTICS_LOGGER`: `1` only on macOS (`diagnostics_logger.sh` uses
+  `macmon` and `ps -M`).
+- `POSTPROCESS_LOCK`: a node-local lock file held (with `flock`) for the
+  whole postprocess + NCO step of each year, so members sharing a node's
+  memory take turns. Empty = no lock (`flock` is not on macOS).
+- `ace2_activate`: a function that activates the conda env.
+
+Machine-specific values that are still hardcoded outside `machines/`:
+
+- **Absolute paths** in the standalone configs (`smoke_test_config.yaml`,
+  `year_2020_config.yaml`, `pressure_levels_1979_2022_config.yaml`) are the
+  Mac's; edit them or pass `--override` to `fme`.
+  `pressure_level_vars_config.yaml` is rewritten in place by
+  `run-ace2-single-year.sh`.
+- **`WHICHSED="gsed"`** in `analysis/traj/rename_start.sh` (GNU sed is plain
+  `sed` on Linux).

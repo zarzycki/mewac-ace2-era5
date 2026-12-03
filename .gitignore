@@ -1,0 +1,43 @@
+# --- Model weights and input data (download from Hugging Face, see README.md) ---
+checkpoint/
+data/
+*.tar
+
+# --- NetCDF: inputs are downloadable, everything else is model/tracker output ---
+*.nc
+*.nc4
+
+# --- Model output ---
+output/
+saved_output/
+
+# --- TempestExtremes output (tempest.sh) ---
+saved_tracks/
+trajectories.txt.*
+all_traj*
+ace2_traj
+cyclones*
+filelist.txt.*
+*.bak
+
+# --- Logs, benchmarks, timing ---
+logs/
+benchmark/
+*.log
+timing.txt
+
+# --- Analysis output (figures, filtered tracks) ---
+analysis/traj/*
+!analysis/traj/rename_start.sh
+analysis/storm_fields_*/
+*.png
+*.gif
+*.mp4
+
+# --- Python ---
+__pycache__/
+*.pyc
+
+# --- OS / editor / local tool settings ---
+.DS_Store
+**/.claude/settings.local.json

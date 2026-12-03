@@ -1,0 +1,92 @@
+# ACE2-ERA5 per-year segment template, used by run-ace2-multi-year.sh for any
+# start/end year range (set START_YEAR/END_YEAR there, not here).
+#
+# Mimics pressure_level_vars_config.yaml (same data_writer.names, so
+# postprocess_pressure_levels.py runs unchanged on the output).
+#
+# --- Run via run-ace2-multi-year.sh ---
+# The RawDataWriter always emits ONE autoregressive_predictions.nc per run; a
+# multi-year run's file would be hundreds of GB and postprocess_pressure_levels.py
+# (loads whole arrays) would need just as much RAM. So run-ace2-multi-year.sh
+# runs one calendar year per `fme.ace.inference` call, chained through
+# restart.nc, postprocessing and flushing each year to the external drive
+# before starting the next:
+#
+#   Phase 1: spin-up from ic_1979.nc @ 1979-12-01T00:00:00 (124 steps)
+#     -> restart.nc at 1980-01-01T00:00:00. Anchors every run at 1980-01-01;
+#     changing the start year away from 1980 needs a different IC file and
+#     spin-up length (see README.md for which ICs exist).
+#   Phase 2: one year at a time, START_YEAR..END_YEAR. Every year, the script
+#     resolves a fresh throwaway copy of THIS file with experiment_dir,
+#     n_forward_steps, and initial_condition overridden - the values below
+#     are placeholders, never actually used. n_forward_steps is computed per
+#     year (1464 for a leap year, 1460 otherwise) so the run lands exactly on
+#     real calendar-year boundaries regardless of how many years are
+#     requested - not just when the span happens to be a multiple of 4 years.
+#
+# experiment_dir / n_forward_steps / initial_condition below are placeholders -
+# run-ace2-multi-year.sh rewrites all three into a throwaway config every year
+# and never mutates this file.
+experiment_dir: /Users/cmz5202/Software/HyperFORMANCE/ace2-era5/output/pressure_level_RESOLVED_AT_RUNTIME
+n_forward_steps: 1460
+forward_steps_in_memory: 64
+checkpoint_path: /Users/cmz5202/Software/HyperFORMANCE/ace2-era5/checkpoint/ace2_era5_ckpt.tar
+logging:
+  log_to_screen: true
+  log_to_wandb: false
+  log_to_file: true
+  project: ace
+initial_condition:
+  path: /Users/cmz5202/Software/HyperFORMANCE/ace2-era5/data/initial_conditions/ic_1979.nc
+  start_indices:
+    times:
+    - '1979-12-01T00:00:00'
+forcing_loader:
+  dataset:
+    data_path: /Users/cmz5202/Software/HyperFORMANCE/ace2-era5/data/forcing_data
+  num_data_workers: 4
+data_writer:
+  save_prediction_files: true
+  save_monthly_files: false
+  # Raw per-year file size = len(names) x ~1461 steps x 180 x 360 x float32
+  # ~= 14 GB. (time_coarsen would shrink it further but changes the
+  # postprocess input cadence.)
+  names:
+  - PRESsfc
+  - surface_temperature
+  - air_temperature_0
+  - air_temperature_1
+  - air_temperature_2
+  - air_temperature_3
+  - air_temperature_4
+  - air_temperature_5
+  - air_temperature_6
+  - air_temperature_7
+  - specific_total_water_0
+  - specific_total_water_1
+  - specific_total_water_2
+  - specific_total_water_3
+  - specific_total_water_4
+  - specific_total_water_5
+  - specific_total_water_6
+  - specific_total_water_7
+  - eastward_wind_0
+  - eastward_wind_1
+  - eastward_wind_2
+  - eastward_wind_3
+  - eastward_wind_4
+  - eastward_wind_5
+  - eastward_wind_6
+  - eastward_wind_7
+  - northward_wind_0
+  - northward_wind_1
+  - northward_wind_2
+  - northward_wind_3
+  - northward_wind_4
+  - northward_wind_5
+  - northward_wind_6
+  - northward_wind_7
+  - h500
+  - TMP2m
+  - ULWRFtoa
+  - PRATEsfc

@@ -1,0 +1,25 @@
+# Conda environment for running ACE2-ERA5 and the TC-tracking pipeline.
+#
+#   mamba env create -f environment.yml      # or: conda env create -f environment.yml
+#   conda activate ace2
+#
+# Update an existing env after editing this file:
+#   mamba env update -n ace2 -f environment.yml --prune
+#
+# Pinned versions are the ones known to work; loosen them if needed.
+name: ace2
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11            # fme requires >= 3.11
+  # cartopy needs native GEOS/PROJ; get it from conda-forge so pip doesn't
+  # try to build it when it installs fme.
+  - cartopy
+  - tempest-extremes=2.4.2 # DetectNodes/StitchNodes -> $CONDA_PREFIX/bin (tempest.sh)
+  - nco                    # ncks/ncap2/ncwa/ncatted (run-ace2-*.sh postprocessing)
+  - scipy                  # analysis/ track smoothing
+  - pyyaml                 # config rewriting in run-ace2-*.sh
+  - pip
+  - pip:
+      - fme==2026.5.1      # ACE package; pulls in torch, xarray, netCDF4, matplotlib
+      - torch==2.13.0

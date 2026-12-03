@@ -1,0 +1,91 @@
+# ACE2-ERA5 free-running inference, 1979-12-01 -> end of 2022.
+#
+# Mimics pressure_level_vars_config.yaml (same data_writer.names, so
+# postprocess_pressure_levels.py runs unchanged on the output), scaled up to a
+# multi-decade span per README.md.
+#
+# Start:  1979-12-01T00:00:00  (last of the 12 monthly timesteps in ic_1979.nc;
+#         README.md - no ic_1980 exists, treat Dec 1979 -> Jan 1980 as spin-up)
+# End:    2022-12-30T18:00:00  (n_forward_steps below)
+#
+# n_forward_steps = 62943:
+#   6h steps from 1979-12-01T00:00:00 to 2022-12-30T18:00:00.
+#   Leaves a 4-step buffer before the last available forcing timestamp
+#   (2022-12-31T18:00:00 in forcing_2022.nc) - same buffer year_2020_config.yaml
+#   leaves inside the 2020 forcing file. The checkpoint has no forcing past 2022,
+#   so the run cannot extend to 2023-01-01T00:00:00 the way the README's
+#   1980->2020 example reaches into forcing_2021.nc.
+#   Absolute max if fme tolerates a zero buffer: 62947 (-> 2022-12-31T18:00:00).
+#
+# Runtime estimate: 62943 steps / 2.10 steps/s ~= 8.3 h wall-clock (Mac Studio throughput, README-mac.md).
+experiment_dir: /Users/cmz5202/Software/HyperFORMANCE/ace2-era5/output/pressure_levels_1979_2022
+n_forward_steps: 62943
+forward_steps_in_memory: 64
+checkpoint_path: /Users/cmz5202/Software/HyperFORMANCE/ace2-era5/checkpoint/ace2_era5_ckpt.tar
+logging:
+  log_to_screen: true
+  log_to_wandb: false
+  log_to_file: true
+  project: ace
+initial_condition:
+  path: /Users/cmz5202/Software/HyperFORMANCE/ace2-era5/data/initial_conditions/ic_1979.nc
+  start_indices:
+    times:
+    - '1979-12-01T00:00:00'
+forcing_loader:
+  dataset:
+    data_path: /Users/cmz5202/Software/HyperFORMANCE/ace2-era5/data/forcing_data
+  num_data_workers: 4
+data_writer:
+  save_prediction_files: true
+  save_monthly_files: false
+  # WARNING: len(names) x ~62943 6-hourly steps x 180 x 360 x float32
+  #          ~= 16 GB per variable, ~600 GB total for autoregressive_predictions.nc.
+  # To cut that ~4x, block-average to daily means before writing (README.md):
+  # time_coarsen:
+  #   coarsen_factor: 4
+  #   method: block_mean
+  #
+  # NOTE: this config predates run-ace2-multi-year.sh's batched/segmented
+  # design (see pressure_levels_1980_1999_config.yaml) and isn't wired into
+  # any run script - the ~600 GB single-file output above and the 585 GB raw
+  # peak noted when this was written are exactly what segmenting avoids.
+  names:
+  - PRESsfc
+  - surface_temperature
+  - air_temperature_0
+  - air_temperature_1
+  - air_temperature_2
+  - air_temperature_3
+  - air_temperature_4
+  - air_temperature_5
+  - air_temperature_6
+  - air_temperature_7
+  - specific_total_water_0
+  - specific_total_water_1
+  - specific_total_water_2
+  - specific_total_water_3
+  - specific_total_water_4
+  - specific_total_water_5
+  - specific_total_water_6
+  - specific_total_water_7
+  - eastward_wind_0
+  - eastward_wind_1
+  - eastward_wind_2
+  - eastward_wind_3
+  - eastward_wind_4
+  - eastward_wind_5
+  - eastward_wind_6
+  - eastward_wind_7
+  - northward_wind_0
+  - northward_wind_1
+  - northward_wind_2
+  - northward_wind_3
+  - northward_wind_4
+  - northward_wind_5
+  - northward_wind_6
+  - northward_wind_7
+  - h500
+  - TMP2m
+  - ULWRFtoa
+  - PRATEsfc

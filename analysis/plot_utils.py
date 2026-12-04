@@ -78,17 +78,23 @@ def smooth_track(lon, lat, smoothwin=5, nsub=8):
     return PchipInterpolator(uu, lonu), PchipInterpolator(uu, latu), npts, nsub
 
 
-# pressure-wind relation from plot_traj.py (color_pw branch): Saffir-Simpson
-# wind thresholds turned into (negative) pressure thresholds, ascending
-_SS_PRES_THRESH = (np.array([17., 33., 43., 49., 58.])/4.4/0.514444)**(1/0.76) - 1010.
+# Saffir-Simpson lower bounds (m/s) for TS, Cat. 1, Cat. 2, Cat. 3, Cat. 4/5.
+# Category = number of thresholds at or below the wind, i.e.
+# np.searchsorted(SS_WIND_THRESH, wind, side="right").
+SS_WIND_THRESH = np.array([17., 33., 43., 49., 58.])
+
+# pressure-wind relation (plot_traj.py color_pw branch): the wind thresholds
+# turned into (negative) pressure thresholds, ascending
+_SS_PRES_THRESH = (SS_WIND_THRESH/4.4/0.514444)**(1/0.76) - 1010.
 
 
 def ss_category(pres_hpa):
     """Saffir-Simpson category 0..5 from central pressure (hPa).
 
-    Mirrors plot_traj.py: compare -pressure against the thresholds above.
+    Compares -pressure against the pressure-wind thresholds above, counting a
+    value equal to a threshold as the higher category.
     Returns 0 for missing/invalid pressure.
     """
     if not np.isfinite(pres_hpa) or pres_hpa <= 0.:
         return 0
-    return int(np.searchsorted(_SS_PRES_THRESH, -pres_hpa))
+    return int(np.searchsorted(_SS_PRES_THRESH, -pres_hpa, side="right"))

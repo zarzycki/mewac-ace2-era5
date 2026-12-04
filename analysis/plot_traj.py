@@ -14,21 +14,10 @@ from matplotlib.lines import Line2D
 import cartopy.crs as ccrs
 import cartopy.feature as cfeature
 from cartopy.mpl.ticker import LatitudeFormatter, LongitudeFormatter
-from scipy.interpolate import PchipInterpolator
-from scipy.signal import savgol_filter
 
 from getTrajectories import getTrajectories
 from mask_tc import maskTC
-
-# NCL named colors -> RGB hex, so the plot keeps the original palette
-ncl_colors = {"blue"        : "#0000FF",
-              "green4"      : "#008B00",
-              "yellow2"     : "#EEEE00",
-              "orange"      : "#FFA500",
-              "darkorange3" : "#CD6600",
-              "red"         : "#FF0000",
-              "Tan"         : "#D2B48C",
-              "LightBlue1"  : "#BFEFFF"}
+from plot_utils import ncl_colors, ss_colors, smooth_track, ss_category, SS_WIND_THRESH
 
 # NCL sizes things two ways: NDC (fraction of the workstation canvas) for fonts
 # and markers, and ~pixels for line thickness. matplotlib uses points for all
@@ -48,11 +37,11 @@ greatCircleLines = True
 # The tracker runs on a 1x1 grid, so every fix is snapped to a whole degree and
 # the tracks come out as staircases. That jaggedness is discretization noise,
 # not real motion, so the fix is to low-pass the track rather than to
-# interpolate through it. Savitzky-Golay along the track kills the grid noise
-# while keeping recurvature, then PCHIP densifies each segment into a curve.
-# Both steps are unconditionally stable and PCHIP cannot overshoot, so a
-# smoothed track can never wander outside the box its own fixes span -- which
-# a least-squares smoothing spline very much can, given repeated fixes.
+# interpolate through it (plot_utils.smooth_track: Savitzky-Golay along the
+# track, then PCHIP densifies each segment into a curve). Both steps are
+# unconditionally stable and PCHIP cannot overshoot, so a smoothed track can
+# never wander outside the box its own fixes span -- which a least-squares
+# smoothing spline very much can, given repeated fixes.
 # smoothwin is the filter window in fixes (odd, >=5); 5 is 24h at 6-hourly.
 smooth_tracks = True
 smoothwin = 5
@@ -150,12 +139,9 @@ gl.right_labels = False
 gl.xformatter = LongitudeFormatter(degree_symbol="")
 gl.yformatter = LatitudeFormatter(degree_symbol="")
 
-SSthresh_wind = np.array([17., 33., 43., 49., 58.])
-
+# Saffir-Simpson category from central pressure via the pressure-wind relation
+# (plot_utils.ss_category), or straight from the tracked wind if False
 color_pw = True
-if color_pw:
-    # NOTE, these are negative pressures
-    SSthresh_wind = (SSthresh_wind/4.4/0.514444)**(1/0.76) - 1010
 
 # We need to use thinner lines for the global map
 if basin == "global":
@@ -168,10 +154,6 @@ else:
     linethicknesses = np.array([0.5, 0.8, 1.3, 1.9, 2.3, 2.6])
 #linethicknesses = 6.0*linethicknesses*thickness_to_lw
 
-linecolors = ["blue", "green4", "yellow2", "orange", "darkorange3", "red"]
-
-print(SSthresh_wind)
-
 # Collect the segments and stroke them in one pass at the end -- one artist per
 # segment is far too slow. Kept in storm order, as NCL draws them, so later
 # storms overlay earlier ones exactly as gsn_add_polyline would.
@@ -183,49 +165,25 @@ for i in range(nstorms):
     if i % 1000 == 0:
         print("storm: "+str(i)+" of "+str(nstorms-1))
 
-    # Smooth the whole track once, against fix number rather than arc length so
-    # repeated fixes on the grid stay well behaved. lon is unwrapped first or a
-    # track crossing the prime meridian would smooth the long way around.
+    # Smooth the whole track once (fx is None if off, or too short to smooth)
     fx = None
-    npts = int(np.sum(~np.isnan(lon[i, :])))
-    if smooth_tracks and npts > 3:
-        lonu = np.unwrap(lon[i, :npts], period=360.)
-        latu = lat[i, :npts].copy()
-        win = min(smoothwin, npts if npts % 2 else npts-1)
-        if win >= 5:
-            lonu = savgol_filter(lonu, win, 2, mode="nearest")
-            latu = savgol_filter(latu, win, 2, mode="nearest")
-        uu = np.arange(npts)
-        fx = PchipInterpolator(uu, lonu)
-        fy = PchipInterpolator(uu, latu)
+    if smooth_tracks:
+        fx, fy, npts, _ = smooth_track(lon[i, :], lat[i, :], smoothwin, nsub)
 
     for j in range(ntimes):
 
+        # Saffir-Simpson category 0 (TD) .. 5 (Cat. 4/5); skip missing fixes
         if color_pw:
-            thisWind = -pres[i, j]
-            if not np.isnan(thisWind) and thisWind > 0:
-                thisWind = -9999.0
+            if np.isnan(pres[i, j]):
+                continue
+            icat = ss_category(pres[i, j])
         else:
-            thisWind = wind[i, j]
-
-        if np.isnan(thisWind):
-            continue
-
-        if thisWind < SSthresh_wind[0]:
-            icat = 0
-        elif thisWind < SSthresh_wind[1]:
-            icat = 1
-        elif thisWind < SSthresh_wind[2]:
-            icat = 2
-        elif thisWind < SSthresh_wind[3]:
-            icat = 3
-        elif thisWind < SSthresh_wind[4]:
-            icat = 4
-        else:
-            icat = 5
+            if np.isnan(wind[i, j]):
+                continue
+            icat = int(np.searchsorted(SS_WIND_THRESH, wind[i, j], side="right"))
 
         if j != 0:
-            if thisWind >= SSthresh_wind[0] or not cutatTS:
+            if icat >= 1 or not cutatTS:
                 if not (np.isnan(lon[i, j-1]) or np.isnan(lat[i, j-1])):
                     if fx is None:
                         segs.append([(lon[i, j], lat[i, j]), (lon[i, j-1], lat[i, j-1])])
@@ -234,7 +192,7 @@ for i in range(nstorms):
                         # so the per-segment intensity colouring is untouched
                         tt = np.linspace(j-1, j, nsub+1)
                         segs.append(np.column_stack([fx(tt), fy(tt)]))
-                    segcolors.append(ncl_colors[linecolors[icat]])
+                    segcolors.append(ncl_colors[ss_colors[icat]])
                     seglws.append(linethicknesses[icat])
 
 segtransform = ccrs.Geodetic() if greatCircleLines else ccrs.PlateCarree()

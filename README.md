@@ -11,6 +11,7 @@
 | `pressure_levels_1979_2022_config.yaml` | single-call 1979-2022 config; superseded by the segmented multi-year script, kept for reference |
 | `postprocess_pressure_levels.py` | derives `PSL`, `U850`, `V850`, `Z300`, `T400`, `TPW`, etc. from a predictions file |
 | `ace2_utils.py` | the derivation functions and constants `postprocess_pressure_levels.py` uses (importable) |
+| `resolve_config.py` | writes a throwaway copy of a config template with `ACE2_ROOT` paths and per-run `key=value` overrides filled in (used by both run scripts) |
 | `make_ensemble_member.py` | perturbs an IC file into an ensemble member |
 | `run-ace2-single-year.sh` | one ensemble member, one year (2020): perturb IC -> infer -> postprocess -> track |
 | `run-ace2-multi-year.sh` | one ensemble member, 1980-2022, a year at a time, archived to `EXTERNAL_DIR` |
@@ -383,13 +384,14 @@ the seed.
 
 ### `run-ace2-single-year.sh <ID>`
 
-One member, 2020, using `pressure_level_vars_config.yaml` (rewritten in
-place with the member's `experiment_dir` and IC path):
+One member, 2020, using `pressure_level_vars_config.yaml` (resolved by
+`resolve_config.py` into a throwaway copy with the member's `experiment_dir`
+and IC path; the committed file is never modified):
 
 1. perturb `ic_2020.nc` -> `ic_2020_v<ID>.nc`
 2. run inference
-3. `postprocess_pressure_levels.py`, then NCO clean-up: drop the `sample`
-   dim, rebuild `time` as CF-compliant absolute time from `valid_time`, and
+3. `postprocess_pressure_levels.py`, which also drops the `sample` dim and
+   rebuilds `time` as CF-compliant absolute time from `valid_time`; then
    drop January as spin-up
 4. `tempest.sh <ID>` -> `saved_tracks/trajectories.txt.<ID>.ACE2`
 5. save a compressed `PSL,U850,V850,Z500,PRATEsfc` subset to
@@ -406,7 +408,7 @@ in the script documents it fully. In outline:
 - **Phase 2:** one `fme.ace.inference` call per calendar year, built from
   `pressure_level_segment_template_config.yaml` into a throwaway config.
   Each year runs 1464 steps (leap year) or 1460 and is chained from the
-  previous year's `restart.nc`. Each year is postprocessed, NCO-cleaned,
+  previous year's `restart.nc`. Each year is postprocessed,
   rsync'd to `EXTERNAL_DIR/run_<ID>/output/output_<year>.nc`, size-verified,
   and the raw ~14 GB file deleted before the next year starts.
 - **Then:** `tempest.sh` over the archived per-year files, and archive the
@@ -476,7 +478,7 @@ To add a machine, copy one of the files in `machines/` and set:
 - `USE_DIAGNOSTICS_LOGGER`: `1` only on macOS (`diagnostics_logger.sh` uses
   `macmon` and `ps -M`).
 - `POSTPROCESS_LOCK`: a node-local lock file held (with `flock`) for the
-  whole postprocess + NCO step of each year, so members sharing a node's
+  whole postprocess step of each year, so members sharing a node's
   memory take turns. Empty = no lock. A lock needs `flock`, which is not
   built into macOS (Homebrew has it).
 - `ace2_activate`: a function that activates the conda env.
@@ -486,7 +488,3 @@ Machine-specific values that are still hardcoded outside `machines/`:
 - **Absolute paths** in the standalone configs (`smoke_test_config.yaml`,
   `year_2020_config.yaml`, `pressure_levels_1979_2022_config.yaml`) are the
   Mac's; edit them or pass `--override` to `fme`.
-  `pressure_level_vars_config.yaml` is rewritten in place by
-  `run-ace2-single-year.sh`.
-- **`WHICHSED="gsed"`** in `analysis/traj/rename_start.sh` (GNU sed is plain
-  `sed` on Linux).

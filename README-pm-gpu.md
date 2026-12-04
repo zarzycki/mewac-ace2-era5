@@ -80,7 +80,7 @@ year take ~15 min on a debug node. Delete `archive/run_<ID>/` and
 | | |
 |---|---|
 | Inference, one A100 | 7.7 steps/s (Mac: ~2.1); one year (1464 steps) ~3.2 min |
-| Postprocessing + NCO, per year | ~5 min (CPU) |
+| Postprocessing, per year | ~2 min (CPU; was ~5 min when the NCO clean-up was separate steps) |
 | One member, 1980-2022 | ~6.5 h |
 | 2 members, `batch-pm-gpu.sh` | 7 h 31 min wall, ~3.75 node-hours |
 
@@ -89,12 +89,11 @@ member would not help, since fme runs a trajectory on one GPU (its spatial
 parallelism refuses the netCDF writer and the power-spectrum aggregator this
 repo uses).
 
-**Memory:** `postprocess_pressure_levels.py` peaks at ~59 GiB per year, and
-the NCO steps after it also load whole files. A 2-GPU shared allocation has
+**Memory:** `postprocess_pressure_levels.py` peaks at ~59 GiB per year. A 2-GPU shared allocation has
 ~112 GiB, so two members postprocessing at once would run out.
 `POSTPROCESS_LOCK` in `machines/pm-gpu.sh` makes members hold
 `/tmp/ace2-postprocess-$USER.lock` (via `flock`) for each year's whole
-postprocess + NCO step, so they take turns. (An earlier version locked only
+postprocess step, so they take turns. (An earlier version locked only
 the Python step: the 2-member run then peaked at the 112 GiB limit, and a
 test on an uncapped node at 132 GiB. With the whole step locked, the same
 2-member test peaked at 99 GiB.) A full node (256 GB) with 4 members is

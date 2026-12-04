@@ -27,6 +27,16 @@ Note: SLP is not a separate variable here -- it's the same quantity as PSL
 (both are surface pressure reduced to sea level), so there's no second
 derivation to add.
 
+The output file is written ready for concatenation and TempestExtremes (this
+used to be a chain of NCO calls in the run scripts):
+  - the length-1 "sample" dimension is dropped (one ensemble member per run)
+  - "time" is replaced by valid_time as double "seconds since 1970-01-01"
+    (proleptic_gregorian). fme writes time as lead-time offsets with no
+    reference epoch (units="microseconds"), which tempestextremes rejects.
+  - time is the record (unlimited) dimension, so years can be ncrcat'ed
+  - init_time / valid_time are kept as plain variables, so no "coordinates"
+    attributes are written
+
 Usage:
     python3 postprocess_pressure_levels.py <predictions.nc> <forcing_dir> <output.nc>
 """
@@ -77,7 +87,8 @@ out_path = sys.argv[3]
 # Load predictions and static fields
 # ====================================================================================
 
-ds = xr.open_dataset(pred_path)
+# Times are left as raw integers (microseconds) so the CF time fix below is exact
+ds = xr.open_dataset(pred_path, decode_times=False)
 # ak/bk/HGTsfc are static (time-invariant), so any single forcing file covers them
 force = xr.open_dataset(sorted(glob.glob(f"{forcing_dir}/*.nc"))[0])
 
@@ -182,7 +193,24 @@ derived = {
 }
 
 out = xr.Dataset({**derived, **passthrough}, coords=ds.coords)
-out.to_netcdf(out_path)
+
+# Drop the length-1 sample dimension (one ensemble member per run)
+out = out.isel(sample=0)
+
+# init_time / valid_time become plain variables, so xarray writes no
+# "coordinates" attributes pointing at them
+out = out.reset_coords(["init_time", "valid_time"])
+
+# CF-compliant time: fme's "time" is a lead-time offset in microseconds with
+# no epoch. Replace it with the absolute valid_time, microseconds -> seconds.
+out["time"] = ("time", out["valid_time"].values / 1000000.0, {
+    "units": "seconds since 1970-01-01",
+    "calendar": "proleptic_gregorian",
+})
+out["time"].encoding["_FillValue"] = None   # coordinate variable: no fill value
+
+# time as the record dimension, so per-year files can be concatenated
+out.to_netcdf(out_path, unlimited_dims=["time"])
 print(f"Wrote {out_path}")
 
 # Summary of each output variable at the first time step, for the log

@@ -147,24 +147,14 @@ RESOLVED_CONFIG_DIR=$(mktemp -d)
 trap 'rm -rf "$RESOLVED_CONFIG_DIR"' EXIT
 SPINUP_CONFIG="${RESOLVED_CONFIG_DIR}/spinup.yaml"
 
-python3 - "$CONFIG" "$SPINUP_CONFIG" "$SPINUP_DIR" "$SPINUP_STEPS" "$IC_PATH" "$ACE2_ROOT" <<'PY'
-import copy, sys, yaml
-src, spinup_out, spinup_dir, spinup_steps, ic_path, root = sys.argv[1:7]
-base = yaml.safe_load(open(src))
-base['checkpoint_path'] = f"{root}/checkpoint/ace2_era5_ckpt.tar"
-base['forcing_loader']['dataset']['data_path'] = f"{root}/data/forcing_data"
-
 # December-1979 spin-up, starting from the perturbed ic_1979_v<ITERATION>.nc,
 # its own folder. We only need its restart.nc, so don't bother writing
 # prediction/monthly files.
-spinup = copy.deepcopy(base)
-spinup['experiment_dir'] = spinup_dir
-spinup['initial_condition']['path'] = ic_path
-spinup['n_forward_steps'] = int(spinup_steps)
-spinup['forward_steps_in_memory'] = min(base['forward_steps_in_memory'], int(spinup_steps))
-spinup['data_writer'] = {'save_prediction_files': False, 'save_monthly_files': False}
-yaml.safe_dump(spinup, open(spinup_out, 'w'), sort_keys=False)
-PY
+python3 resolve_config.py "$CONFIG" "$SPINUP_CONFIG" --ace2-root "$ACE2_ROOT" \
+  experiment_dir="$SPINUP_DIR" \
+  initial_condition.path="$IC_PATH" \
+  n_forward_steps="$SPINUP_STEPS" \
+  data_writer="{save_prediction_files: false, save_monthly_files: false}"
 
 N_YEARS=$((END_YEAR - START_YEAR + 1))
 echo "EXPERIMENT_DIR:   ${EXPERIMENT_DIR}"
@@ -180,7 +170,6 @@ else
 fi
 
 # --- Phase 2: one calendar year at a time, postprocessed and flushed before the next ---
-TIME_FIX='time=valid_time/1000000; time@units="seconds since 1970-01-01"; time@calendar="proleptic_gregorian"'
 for idx in $(seq 0 $((N_YEARS - 1))); do
   year=$((START_YEAR + idx))
   seg_name=$(printf "segment_%04d" "$idx")
@@ -217,19 +206,13 @@ for idx in $(seq 0 $((N_YEARS - 1))); do
   if [ ! -f "$seg/restart.nc" ]; then
     echo "=== Phase 2 year ${year} (${idx}/${N_YEARS}, ${year_steps} steps): running ${seg_name} ==="
     year_config="${RESOLVED_CONFIG_DIR}/${seg_name}.yaml"
-    python3 - "$CONFIG" "$year_config" "$seg" "$prev_restart" "$year_steps" "$ACE2_ROOT" <<'PY'
-import sys, yaml
-src, out, exp_dir, restart_path, steps, root = sys.argv[1:7]
-cfg = yaml.safe_load(open(src))
-cfg['checkpoint_path'] = f"{root}/checkpoint/ace2_era5_ckpt.tar"
-cfg['forcing_loader']['dataset']['data_path'] = f"{root}/data/forcing_data"
-cfg['experiment_dir'] = exp_dir
-cfg['n_forward_steps'] = int(steps)
-# restart.nc has a single timestep, so start_indices must be dropped (it
-# would try to match the template's 1979-12-01 start time and fail).
-cfg['initial_condition'] = {'path': restart_path, 'engine': 'netcdf4'}
-yaml.safe_dump(cfg, open(out, 'w'), sort_keys=False)
-PY
+    # restart.nc has a single timestep, so initial_condition is replaced whole to
+    # drop start_indices (it would try to match the template's 1979-12-01 start
+    # time and fail).
+    python3 resolve_config.py "$CONFIG" "$year_config" --ace2-root "$ACE2_ROOT" \
+      experiment_dir="$seg" \
+      n_forward_steps="$year_steps" \
+      initial_condition="{path: $prev_restart, engine: netcdf4}"
     if [ "$USE_DIAGNOSTICS_LOGGER" = 1 ]; then
       mkdir -p "${LOCAL_LOG_DIR}/diagnostics/${seg_name}"
       ./diagnostics_logger.sh 5 "${LOCAL_LOG_DIR}/diagnostics/${seg_name}" &
@@ -239,19 +222,15 @@ PY
 
   echo "=== Postprocessing ${seg_name} ==="
   # If POSTPROCESS_LOCK is set (machines/<machine>.sh), hold that lock for the
-  # whole postprocess + NCO block, so members sharing a node take turns at
-  # this memory-heavy step. Empty = no lock.
+  # whole postprocess step, so members sharing a node take turns at this
+  # memory-heavy step. Empty = no lock. The output is already tracker-ready
+  # (no sample dim, CF time as the record dim); see postprocess_pressure_levels.py.
   (
   if [ -n "$POSTPROCESS_LOCK" ]; then flock 9; fi
   python3 postprocess_pressure_levels.py \
     "$seg/autoregressive_predictions.nc" \
     "$FORCING_DIR/" \
     "$seg/output.nc"
-  ncwa -O -a sample "$seg/output.nc" "$seg/output.nc"            # drop length-1 sample dim
-  ncap2 -O -s "$TIME_FIX" "$seg/output.nc" "$seg/output.nc"      # CF-compliant time coord
-  ncap2 -O -s 'time=double(time)' "$seg/output.nc" "$seg/output.nc" # Convert to double
-  ncks -O --mk_rec_dmn time "$seg/output.nc" "$seg/output.nc"    # make time concatenable
-  ncatted -O -a coordinates,,d,, "$seg/output.nc"                # remove some aux coordinates
   # Compress
   # ncks -O -4 -L 1 --qnt_alg=btr --ppc dfl=4 "$seg/output.nc" "$seg/output.nc"
   ) 9>"${POSTPROCESS_LOCK:-/dev/null}"

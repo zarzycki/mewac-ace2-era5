@@ -29,6 +29,10 @@ starttime=$(date -u +"%s")
 DATESTRING=`date +"%s%N"`
 FILELISTNAME=filelist.txt.${DATESTRING}
 TRAJFILENAME=trajectories.txt.${1}.${UQSTR}
+# DetectNodes writes log<NNNNNN>.txt per input file; give this run its own log dir so
+# concurrent members (batch-pm-gpu.sh) in the same folder don't delete each other's logs
+DNLOGDIR=detectnodes_logs.${DATESTRING}
+mkdir -p "$DNLOGDIR"
 touch $FILELISTNAME
 
 find ${PATHTOFILES} -name "*output*.nc" | sort -n >> $FILELISTNAME
@@ -52,7 +56,7 @@ SN_MAXLAT=50.0
 SN_MINWIND=10.0
 SN_MINLEN=10
 
-STRDETECT="--verbosity 0 --timestride 1 ${CONNECTFLAG} --out cyclones_tempest.${DATESTRING} --closedcontourcmd PSL,${DCU_PSLFOMAG},${DCU_PSLFODIST},0;${DCU_WCVAR},${DCU_WCFOMAG},${DCU_WCFODIST},${DCU_WCMAXOFFSET} --mergedist ${DCU_MERGEDIST} --searchbymin PSL --outputcmd PSL,min,0;_VECMAG(U850,V850),max,2;HGTsfc,max,0"
+STRDETECT="--verbosity 0 --timestride 1 ${CONNECTFLAG} --logdir ${DNLOGDIR} --out cyclones_tempest.${DATESTRING} --closedcontourcmd PSL,${DCU_PSLFOMAG},${DCU_PSLFODIST},0;${DCU_WCVAR},${DCU_WCFOMAG},${DCU_WCFODIST},${DCU_WCMAXOFFSET} --mergedist ${DCU_MERGEDIST} --searchbymin PSL --outputcmd PSL,min,0;_VECMAG(U850,V850),max,2;HGTsfc,max,0"
 echo $STRDETECT
 touch cyclones.${DATESTRING}
 $PARSTRING ${TEMPESTEXTREMESDIR}/bin/DetectNodes --in_data_list "${FILELISTNAME}" ${STRDETECT} </dev/null
@@ -67,7 +71,7 @@ ${TEMPESTEXTREMESDIR}/bin/StitchNodes --format "i,j,lon,lat,slp,wind,phis" --ran
 # HistogramNodes --in all_traj --out density_all.nc --iloncol 3 --ilatcol 4 --nlon 90 --nlat 45
 
 rm ${FILELISTNAME}
-rm log*.txt
+rm -rf "$DNLOGDIR"
 rm cyclones.${DATESTRING}   #Delete candidate cyclone file
 
 endtime=$(date -u +"%s")

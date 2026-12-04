@@ -16,22 +16,17 @@ export MPLBACKEND=Agg   # headless plotting (an X-forwarded DISPLAY makes fme ha
 SEED=$(date +%s)
 python make_ensemble_member.py "${ACE2_ROOT}/data/initial_conditions/ic_2020.nc" --output "${ACE2_ROOT}/data/initial_conditions/ic_2020_v${ITERATION}.nc" --seed "$SEED"
 
-# Set EXPERIMENT_DIR and IC_PATH and write them into the YAML config
+# Write a throwaway resolved config with EXPERIMENT_DIR and IC_PATH filled in
+# (never mutate the committed CONFIG file)
 EXPERIMENT_DIR="${ACE2_ROOT}/output/pressure_level_${ITERATION}"
 IC_PATH="${ACE2_ROOT}/data/initial_conditions/ic_2020_v${ITERATION}.nc"
-python3 -c "
-import yaml, sys
-config_path, experiment_dir, ic_path, root = sys.argv[1:5]
-config = yaml.safe_load(open(config_path))
-config['checkpoint_path'] = root + '/checkpoint/ace2_era5_ckpt.tar'
-config['forcing_loader']['dataset']['data_path'] = root + '/data/forcing_data'
-config['experiment_dir'] = experiment_dir
-config['initial_condition']['path'] = ic_path
-yaml.safe_dump(config, open(config_path, 'w'), sort_keys=False)
-" "$CONFIG" "$EXPERIMENT_DIR" "$IC_PATH" "$ACE2_ROOT"
-
-# Read FORCING_DIR from the YAML config
-FORCING_DIR=$(python3 -c "import yaml,sys; print(yaml.safe_load(open(sys.argv[1]))['forcing_loader']['dataset']['data_path'])" "$CONFIG")
+FORCING_DIR="${ACE2_ROOT}/data/forcing_data"
+RESOLVED_CONFIG_DIR=$(mktemp -d)
+trap 'rm -rf "$RESOLVED_CONFIG_DIR"' EXIT
+RESOLVED_CONFIG="${RESOLVED_CONFIG_DIR}/$(basename "$CONFIG")"
+python3 resolve_config.py "$CONFIG" "$RESOLVED_CONFIG" --ace2-root "$ACE2_ROOT" \
+  experiment_dir="$EXPERIMENT_DIR" \
+  initial_condition.path="$IC_PATH"
 
 echo "EXPERIMENT_DIR: ${EXPERIMENT_DIR}"
 echo "IC_PATH: ${IC_PATH}"
@@ -44,25 +39,14 @@ if [ "$USE_DIAGNOSTICS_LOGGER" = 1 ]; then
 fi
 
 # Run inference
-env $FME_ENV python3 -m fme.ace.inference "$CONFIG"
+env $FME_ENV python3 -m fme.ace.inference "$RESOLVED_CONFIG"
 
-# Postprocess to pressure surfaces
+# Postprocess to pressure surfaces. The output is already tracker-ready (no
+# sample dim, CF time as the record dim); see postprocess_pressure_levels.py.
 python3 postprocess_pressure_levels.py \
   "$EXPERIMENT_DIR/autoregressive_predictions.nc" \
   "$FORCING_DIR/" \
   "$EXPERIMENT_DIR/output.nc"
-
-# remove "samples" dimension
-echo "Removing samples dimension"
-ncwa -O -a sample "$EXPERIMENT_DIR/output.nc" "$EXPERIMENT_DIR/output.nc"
-
-# make the "time" coord CF-compliant: it currently holds lead-time offsets
-# with no reference epoch (units="microseconds"), which tempestextremes
-# rejects. Replace it with the absolute values already in valid_time,
-# convert microseconds -> seconds, and give it proper units/calendar.
-echo "Making time coordinate CF-compliant"
-ncap2 -O -s 'time=valid_time/1000000; time@units="seconds since 1970-01-01"; time@calendar="proleptic_gregorian"' \
-  "$EXPERIMENT_DIR/output.nc" "$EXPERIMENT_DIR/output.nc"
 
 # Remove the month of January (the initial condition now starts 2020-01-01,
 # so January is the first month of output; just drop it and keep Feb-onward).

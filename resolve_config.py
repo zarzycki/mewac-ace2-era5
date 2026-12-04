@@ -39,7 +39,9 @@ parser.add_argument("template", help="input YAML template (never modified)")
 parser.add_argument("output", help="resolved YAML to write")
 parser.add_argument("--ace2-root", required=True, help="ACE2_ROOT holding checkpoint/ and data/forcing_data/")
 parser.add_argument("overrides", nargs="*", metavar="key=value", help="dotted-key overrides, values parsed as YAML")
-args = parser.parse_args()
+# Intermixed: plain parse_args() rejects key=value overrides that come after
+# --ace2-root, which is the order the run scripts and the Usage above use
+args = parser.parse_intermixed_args()
 
 with open(args.template) as f:
     cfg = yaml.safe_load(f)

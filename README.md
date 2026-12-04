@@ -10,6 +10,7 @@
 | `pressure_level_segment_template_config.yaml` | per-year template used by `run-ace2-multi-year.sh` |
 | `pressure_levels_1979_2022_config.yaml` | single-call 1979-2022 config; superseded by the segmented multi-year script, kept for reference |
 | `postprocess_pressure_levels.py` | derives `PSL`, `U850`, `V850`, `Z300`, `T400`, `TPW`, etc. from a predictions file |
+| `ace2_utils.py` | the derivation functions and constants `postprocess_pressure_levels.py` uses (importable) |
 | `make_ensemble_member.py` | perturbs an IC file into an ensemble member |
 | `run-ace2-single-year.sh` | one ensemble member, one year (2020): perturb IC -> infer -> postprocess -> track |
 | `run-ace2-multi-year.sh` | one ensemble member, 1980-2022, a year at a time, archived to `EXTERNAL_DIR` |
@@ -364,8 +365,7 @@ moves with local surface pressure, most of all over high terrain. Procedure:
 2. Have (or derive) `PRESsfc(x,y)` on your source grid.
 3. Compute `p_level[k](x,y)` per gridpoint.
 4. Interpolate each variable in log-pressure to that per-gridpoint target.
-   This is the inverse of `postprocess_pressure_levels.py`'s
-   `interp_to_pressure`.
+   This is the inverse of `interp_to_pressure` in `ace2_utils.py`.
 5. Regrid horizontally to the Gaussian 180x360 grid if needed.
 
 ## Ensemble runs and run scripts
@@ -477,7 +477,8 @@ To add a machine, copy one of the files in `machines/` and set:
   `macmon` and `ps -M`).
 - `POSTPROCESS_LOCK`: a node-local lock file held (with `flock`) for the
   whole postprocess + NCO step of each year, so members sharing a node's
-  memory take turns. Empty = no lock (`flock` is not on macOS).
+  memory take turns. Empty = no lock. A lock needs `flock`, which is not
+  built into macOS (Homebrew has it).
 - `ace2_activate`: a function that activates the conda env.
 
 Machine-specific values that are still hardcoded outside `machines/`:

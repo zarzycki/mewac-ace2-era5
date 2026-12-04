@@ -31,6 +31,7 @@ done
 
 status=0
 for pid in "${pids[@]}"; do
+  # Check and follow this pid and if it exits non-zero, log it
   if ! wait "$pid"; then
     echo "member process $pid failed (see logs/member_*.${SLURM_JOB_ID}.out)"
     status=1

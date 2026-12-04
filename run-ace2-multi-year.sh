@@ -57,25 +57,44 @@ set -e
 # While running, diagnostics are written locally to logs/run_<ITERATION>/
 # and moved to the external drive at the end.
 
+# Read iteration
+if [[ -z "${1:-}" ]]; then
+  echo "Usage: $0 <ITERATION>" >&2
+  exit 1
+fi
+ITERATION="$1"
+
+# Hardcoded things that could get eventually moved to namelists?
 CONFIG=pressure_level_segment_template_config.yaml
-ITERATION="${1:?usage: run-ace2-multi-year.sh <ITERATION>}"
 START_YEAR=1980
 END_YEAR=2022
 SPINUP_STEPS=124       # 1979-12-01T00:00:00 -> 1980-01-01T00:00:00 (31 days of December)
 
 # Machine-specific paths and settings (ACE2_ROOT, EXTERNAL_DIR, FME_ENV, ...).
-source "$(dirname "$0")/machines/${ACE2_MACHINE:?set ACE2_MACHINE to a file in machines/, e.g. pm-gpu}.sh"
+if [[ -z "${ACE2_MACHINE:-}" ]]; then
+  echo "ERROR: Set ACE2_MACHINE to a machine name, e.g. pm-gpu" >&2
+  exit 1
+fi
 
+# Construct the path to the machine configuration file
+SCRIPT_DIR="$(dirname "$0")"
+MACHINE_CONFIG="${SCRIPT_DIR}/machines/${ACE2_MACHINE}.sh"
+
+# Load the machine configuration
+source "$MACHINE_CONFIG"
 if [ -n "$EXTERNAL_MOUNT" ] && [ ! -d "$EXTERNAL_MOUNT" ]; then
   echo "ERROR: external drive not mounted at $EXTERNAL_MOUNT" >&2
   exit 1
 fi
 
+# Comes from machine file
 ace2_activate
+
 # fme makes summary plots; with an X-forwarded DISPLAY (e.g. inherited by a
 # batch job from the login node) matplotlib picks an X backend and hangs.
 export MPLBACKEND=Agg
 
+# Build directories
 EXPERIMENT_DIR="${ACE2_ROOT}/output/pressure_level_${ITERATION}"
 SPINUP_DIR="${EXPERIMENT_DIR}/spinup"
 EXTERNAL_RUN_DIR="${EXTERNAL_DIR}/run_${ITERATION}"
@@ -87,6 +106,7 @@ LOCAL_LOG_DIR="logs/run_${ITERATION}"
 mkdir -p "$EXTERNAL_OUTPUT_DIR" "$EXTERNAL_IC_DIR" "$EXTERNAL_TRACKS_DIR" \
   "${EXTERNAL_LOG_DIR}/diagnostics" "${EXTERNAL_LOG_DIR}/fme"
 
+# Check and make sure we can write to the output directory
 if ! { touch "${EXTERNAL_RUN_DIR}/.write_test" && rm -f "${EXTERNAL_RUN_DIR}/.write_test"; }; then
   echo "ERROR: cannot write to ${EXTERNAL_RUN_DIR} (drive mounted read-only?)" >&2
   exit 1
@@ -107,6 +127,7 @@ fi
 # Only generated once per ITERATION, so a resumed run keeps the same member.
 IC_DIR="${ACE2_ROOT}/data/initial_conditions"
 IC_PATH="${IC_DIR}/ic_1979_v${ITERATION}.nc"
+
 if [ -f "$IC_PATH" ]; then
   echo "=== Ensemble member IC already exists: ${IC_PATH} ==="
 else
@@ -118,8 +139,7 @@ else
   python3 make_ensemble_member.py "${IC_DIR}/ic_1979.nc" --output "$IC_PATH" --seed "$SEED"
   printf "source: ic_1979.nc\nseed: %s\n" "$SEED" > "${EXTERNAL_IC_DIR}/seed.txt"
 fi
-# Archive the member's IC. Done on every run (rsync is a no-op if unchanged)
-# so an interrupted first run still gets it copied.
+# Archive the member's IC so an interrupted first run still gets it copied.
 rsync -a "$IC_PATH" "${EXTERNAL_IC_DIR}/"
 
 # --- Throwaway spin-up config (never mutate the committed CONFIG file) ---

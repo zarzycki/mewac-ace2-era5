@@ -44,3 +44,6 @@ __pycache__/
 
 # --- SLURM job logs (batch-pm-gpu.sh) ---
 slurm-*.out
+
+# --- Local notes ---
+coding-style.md

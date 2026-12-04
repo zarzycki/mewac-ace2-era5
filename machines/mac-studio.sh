@@ -4,9 +4,9 @@
 ACE2_ROOT=/Users/cmz5202/Software/HyperFORMANCE/ace2-era5
 
 # Per-member archive (run-ace2-multi-year.sh). EXTERNAL_MOUNT, if set, must exist.
-#EXTERNAL_MOUNT=/Volumes/ACE2-ERA5
-#EXTERNAL_DIR="${EXTERNAL_MOUNT}/ace2-era5"
-EXTERNAL_DIR="/Users/cmz5202/ACE2"
+EXTERNAL_MOUNT=/Volumes/ACE2-ERA5
+EXTERNAL_DIR="${EXTERNAL_MOUNT}/ace2-era5"
+#EXTERNAL_DIR="/Users/cmz5202/ACE2"
 
 # DetectNodes/StitchNodes live in ${TEMPESTEXTREMESDIR}/bin.
 TEMPESTEXTREMESDIR=/Users/cmz5202/miniconda3/envs/ace2/

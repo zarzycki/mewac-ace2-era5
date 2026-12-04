@@ -21,6 +21,7 @@ filelist.txt.*
 *.bak
 
 # --- Logs, benchmarks, timing ---
+nohup.out
 logs/
 benchmark/
 *.log

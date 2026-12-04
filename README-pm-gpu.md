@@ -17,16 +17,27 @@ live in [`machines/pm-gpu.sh`](machines/pm-gpu.sh); select it with
 - TempestExtremes: the conda env has none; `DetectNodes`/`StitchNodes` come
   from a Cray-MPICH build at `~czarzyck/sw/tempestextremes` (commit
   `b8bd831`, Jan 2024), set as `TEMPESTEXTREMESDIR`.
-- Data (`checkpoint/`, `data/`), raw output (`output/`) and the per-member
-  archive (`archive/run_<ID>/`) live under `ACE2_ROOT=/pscratch/sd/c/czarzyck/ace2-era5`,
-  outside this checkout. `$SCRATCH` is purged after 8 weeks without access.
+- Three separate places, so the checkout itself stays small:
+  - Starter data (`checkpoint/`, `forcing_data/`, `initial_conditions/`) is
+    in a shared CFS directory every Perlmutter user can read, and nothing
+    writes to it:
+    `ACE2_DATA=/global/cfs/cdirs/m2637/ace2_forcing/ace2-era5/data`.
+  - Everything a run writes goes to scratch,
+    `ACE2_OUTPUT=/pscratch/sd/c/czarzyck/ace2-era5`: raw output and restarts
+    (`output/`), the per-member archive (`archive/run_<ID>/`, including each
+    member's perturbed IC), logs (`logs/`), and tracker work files
+    (`tempest/`). `$SCRATCH` is purged after 8 weeks without access.
+  - The repo holds only code and configs (plus `slurm-<jobid>.out` from
+    `sbatch`).
+- Another user changes `ACE2_OUTPUT` in `machines/pm-gpu.sh` to their own
+  scratch directory and keeps `ACE2_DATA` as is.
 
 ## Differences from the Mac
 
 | | Mac Studio | pm-gpu |
 |---|---|---|
 | Inference env vars (`FME_ENV`) | `KMP_DUPLICATE_LIB_OK=TRUE FME_USE_MPS=1` | none (CUDA is the default) |
-| Archive (`EXTERNAL_DIR`) | external drive | `${ACE2_ROOT}/archive` |
+| Archive (`EXTERNAL_DIR`) | external drive | `${ACE2_OUTPUT}/archive` |
 | `diagnostics_logger.sh` | on | off (needs `macmon`) |
 | Postprocessing (`POSTPROCESS_LOCK`) | no lock | one member at a time, via `flock` (see Memory) |
 | Batch driver | `batch.sh` (members in series) | `batch-pm-gpu.sh` (SLURM, members in parallel, one per GPU) |
@@ -52,8 +63,9 @@ sbatch batch-pm-gpu.sh
   number of members (one member per GPU, `CUDA_VISIBLE_DEVICES` 0, 1, ...).
 - The shared QOS allows at most 2 GPUs. For 4 members at once use the
   `regular` QOS with a full node and `--gpus 4`, but see Memory.
-- Logs: `slurm-<jobid>.out` (which member is on which GPU, failures) and
-  `logs/member_<ID>.<jobid>.out` (each member's full output).
+- Logs: `slurm-<jobid>.out` in the submit directory (which member is on
+  which GPU, failures) and `${ACE2_OUTPUT}/logs/member_<ID>.<jobid>.out` (each
+  member's full output).
 - Resumable: resubmitting skips finished years (see `run-ace2-multi-year.sh`).
 
 The standalone configs (`smoke_test_config.yaml`, `year_2020_config.yaml`,
@@ -63,17 +75,17 @@ the command line, e.g.
 ```bash
 python3 -m fme.ace.inference smoke_test_config.yaml --override \
   experiment_dir=/pscratch/sd/c/czarzyck/ace2-era5/output/smoke_test \
-  checkpoint_path=/pscratch/sd/c/czarzyck/ace2-era5/checkpoint/ace2_era5_ckpt.tar \
-  initial_condition.path=/pscratch/sd/c/czarzyck/ace2-era5/data/initial_conditions/ic_2020.nc \
-  forcing_loader.dataset.data_path=/pscratch/sd/c/czarzyck/ace2-era5/data/forcing_data
+  checkpoint_path=/global/cfs/cdirs/m2637/ace2_forcing/ace2-era5/data/checkpoint/ace2_era5_ckpt.tar \
+  initial_condition.path=/global/cfs/cdirs/m2637/ace2_forcing/ace2-era5/data/initial_conditions/ic_2020.nc \
+  forcing_loader.dataset.data_path=/global/cfs/cdirs/m2637/ace2_forcing/ace2-era5/data/forcing_data
 ```
 
 ### Quick test before a long run
 
 Copy the multi-year script with `END_YEAR=1980` and the batch script with a
 throwaway member range, `-q debug -t 00:30:00`, and submit. Two members x one
-year take ~15 min on a debug node. Delete `archive/run_<ID>/` and
-`data/initial_conditions/ic_1979_v<ID>.nc` afterwards.
+year take ~15 min on a debug node. Delete `archive/run_<ID>/` afterwards
+(it also holds the member's IC).
 
 ## Throughput and memory (Dec 2026)
 

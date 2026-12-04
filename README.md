@@ -11,7 +11,7 @@
 | `pressure_levels_1979_2022_config.yaml` | single-call 1979-2022 config; superseded by the segmented multi-year script, kept for reference |
 | `postprocess_pressure_levels.py` | derives `PSL`, `U850`, `V850`, `Z300`, `T400`, `TPW`, etc. from a predictions file |
 | `ace2_utils.py` | the derivation functions and constants `postprocess_pressure_levels.py` uses (importable) |
-| `resolve_config.py` | writes a throwaway copy of a config template with `ACE2_ROOT` paths and per-run `key=value` overrides filled in (used by both run scripts) |
+| `resolve_config.py` | writes a throwaway copy of a config template with `ACE2_DATA` paths and per-run `key=value` overrides filled in (used by both run scripts) |
 | `make_ensemble_member.py` | perturbs an IC file into an ensemble member |
 | `run-ace2-single-year.sh` | one ensemble member, one year (2020): perturb IC -> infer -> postprocess -> track |
 | `run-ace2-multi-year.sh` | one ensemble member, 1980-2022, a year at a time, archived to `EXTERNAL_DIR` |
@@ -64,19 +64,25 @@ Plain `curl` works (no `git-lfs`/`huggingface-cli` needed; HF resolves LFS
 pointers over HTTPS):
 
 ```bash
-mkdir -p checkpoint data/initial_conditions data/forcing_data
+cd "$ACE2_DATA"   # starter-data directory, see machines/<machine>.sh
+mkdir -p checkpoint initial_conditions forcing_data
 HF=https://huggingface.co/allenai/ACE2-ERA5/resolve/main
 
-curl -L -o checkpoint/ace2_era5_ckpt.tar            "$HF/ace2_era5_ckpt.tar"
-curl -L -o data/initial_conditions/ic_2020.nc       "$HF/initial_conditions/ic_2020.nc"
-curl -L -o data/initial_conditions/ic_1979.nc       "$HF/initial_conditions/ic_1979.nc"
-curl -L -o data/forcing_data/forcing_2020.nc        "$HF/forcing_data/forcing_2020.nc"
+curl -L -o checkpoint/ace2_era5_ckpt.tar       "$HF/ace2_era5_ckpt.tar"
+curl -L -o initial_conditions/ic_2020.nc       "$HF/initial_conditions/ic_2020.nc"
+curl -L -o initial_conditions/ic_1979.nc       "$HF/initial_conditions/ic_1979.nc"
+curl -L -o forcing_data/forcing_2020.nc        "$HF/forcing_data/forcing_2020.nc"
 ```
 
 For multi-year runs, `download_forcing_1980_2022.sh` fetches every
 `forcing_<year>.nc` from 1980 to 2022 (~22.6 GB for 41 files). It resumes
-partial downloads and skips files that already match the remote size. Set
-`DEST` in the script to your `data/forcing_data` path first.
+partial downloads and skips files that already match the remote size. It
+writes to `${ACE2_DATA}/forcing_data` (from `machines/<machine>.sh`).
+
+On Perlmutter, skip all downloads: the checkpoint, every
+`forcing_<year>.nc` (1979-2022), `ic_1979.nc` and `ic_2020.nc` are already in
+the shared directory `/global/cfs/cdirs/m2637/ace2_forcing/ace2-era5/data` (see
+[`README-pm-gpu.md`](README-pm-gpu.md)).
 
 Available ICs: `ic_1940`, `ic_1950`, `ic_1979`, `ic_2001`, `ic_2020`. Each
 holds 12 monthly timesteps (one per month of that year), not a single
@@ -393,9 +399,9 @@ and IC path; the committed file is never modified):
 3. `postprocess_pressure_levels.py`, which also drops the `sample` dim and
    rebuilds `time` as CF-compliant absolute time from `valid_time`; then
    drop January as spin-up
-4. `tempest.sh <ID>` -> `saved_tracks/trajectories.txt.<ID>.ACE2`
+4. `tempest.sh <ID>` -> `${ACE2_OUTPUT}/saved_tracks/trajectories.txt.<ID>.ACE2`
 5. save a compressed `PSL,U850,V850,Z500,PRATEsfc` subset to
-   `saved_output/output_<ID>.nc`
+   `${ACE2_OUTPUT}/saved_output/output_<ID>.nc`
 6. delete the perturbed IC and the raw experiment directory
 
 ### `run-ace2-multi-year.sh <ID>` (and `batch.sh`)
@@ -432,8 +438,9 @@ topography (`HGTsfc`) source:
 - **StitchNodes:** range 8 deg, min length 10, max gap 3, requiring >= 10 steps
   of wind >= 10 m/s, |lat| <= 50 deg, and `HGTsfc` <= 15.
 
-The output is `trajectories.txt.<ID>.ACE2` in the working directory. Wall
-time is appended to `timing.txt`. Tracker thresholds are the `DCU_*`/`SN_*`
+It runs in `${ACE2_OUTPUT}/tempest/`, not the repo: the output is
+`trajectories.txt.<ID>.ACE2` there, and wall time is appended to
+`timing.txt` there. Tracker thresholds are the `DCU_*`/`SN_*`
 variables at the top of the script.
 
 ## Analysis and plotting (`analysis/`)
@@ -467,8 +474,16 @@ from the repo root, e.g.
 
 To add a machine, copy one of the files in `machines/` and set:
 
-- `ACE2_ROOT`: the directory holding `checkpoint/`, `data/` and `output/`.
-  The run scripts write these paths into the fme configs they generate.
+- `ACE2_DATA`: starter data, only read: `checkpoint/`, `forcing_data/` and
+  `initial_conditions/`. Can be shared between users.
+- `ACE2_OUTPUT`: scratch for everything a run writes: `output/` (raw
+  experiment dirs and restarts), `logs/`, `tempest/` (tracker work files and
+  trajectories), `saved_tracks/` and `saved_output/`
+  (`run-ace2-single-year.sh`). Perturbed member ICs go to
+  `EXTERNAL_DIR/run_<ID>/ic/` (`run-ace2-multi-year.sh`) or
+  `${ACE2_OUTPUT}/output/` (`run-ace2-single-year.sh`).
+  The run scripts write these paths into the fme configs they generate, so
+  the repo itself only holds code and configs.
 - `EXTERNAL_MOUNT` / `EXTERNAL_DIR`: where `run-ace2-multi-year.sh` archives
   each member. Leave `EXTERNAL_MOUNT` empty if there is no drive to check.
 - `TEMPESTEXTREMESDIR`: directory whose `bin/` holds `DetectNodes` and

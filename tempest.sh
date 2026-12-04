@@ -1,8 +1,13 @@
 #!/bin/bash
 
-## Machine-specific paths (ACE2_ROOT, TEMPESTEXTREMESDIR) and env activation
+## Machine-specific paths (ACE2_OUTPUT, ACE2_DATA, TEMPESTEXTREMESDIR) and env activation
 source "$(dirname "$0")/machines/${ACE2_MACHINE:?set ACE2_MACHINE to a file in machines/, e.g. pm-gpu}.sh"
 ace2_activate
+
+## Work in scratch, not the repo: candidate/log files, trajectories.txt.* and
+## timing.txt all land in ${ACE2_OUTPUT}/tempest
+mkdir -p "${ACE2_OUTPUT}/tempest"
+cd "${ACE2_OUTPUT}/tempest" || exit 1
 
 ## Unique string (useful for processing multiple data sets in same folder
 UQSTR=ACE2
@@ -10,14 +15,14 @@ UQSTR=ACE2
 ## Path to TempestExtremes binaries: TEMPESTEXTREMESDIR, set in machines/<machine>.sh
 
 ## Topography filter file (needs to be on same grid as PSL, U, V, etc. data
-TOPOFILE=${ACE2_ROOT}/data/forcing_data/forcing_2020.nc
+TOPOFILE=${ACE2_DATA}/forcing_data/forcing_2020.nc
 
 ## If using unstructured CAM-SE ne120 data
 CONNECTFLAG=""
 
 ## Path where files are (override with PATHTOFILES_OVERRIDE env var, e.g. to
 ## point at a directory on an external drive instead of the local output/ tree)
-PATHTOFILES="${PATHTOFILES_OVERRIDE:-${ACE2_ROOT}/output/pressure_level_${1}/}"
+PATHTOFILES="${PATHTOFILES_OVERRIDE:-${ACE2_OUTPUT}/output/pressure_level_${1}/}"
 
 ## Parallel string
 #PARSTRING="mpiexec"

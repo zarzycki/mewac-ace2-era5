@@ -16,7 +16,9 @@
 
 export ACE2_MACHINE=pm-gpu
 cd "$SLURM_SUBMIT_DIR"
-mkdir -p logs
+source machines/pm-gpu.sh   # ACE2_OUTPUT, for the member logs
+LOG_DIR="${ACE2_OUTPUT}/logs"
+mkdir -p "$LOG_DIR"
 
 gpu=0
 pids=()
@@ -24,7 +26,7 @@ for i in {80003..80004}; do
   printf -v padded '%05d' "$i"
   echo "$padded -> GPU $gpu"
   CUDA_VISIBLE_DEVICES=$gpu bash run-ace2-multi-year.sh "$padded" \
-    > "logs/member_${padded}.${SLURM_JOB_ID}.out" 2>&1 &
+    > "${LOG_DIR}/member_${padded}.${SLURM_JOB_ID}.out" 2>&1 &
   pids+=($!)
   gpu=$((gpu + 1))
 done
@@ -33,7 +35,7 @@ status=0
 for pid in "${pids[@]}"; do
   # Check and follow this pid and if it exits non-zero, log it
   if ! wait "$pid"; then
-    echo "member process $pid failed (see logs/member_*.${SLURM_JOB_ID}.out)"
+    echo "member process $pid failed (see ${LOG_DIR}/member_*.${SLURM_JOB_ID}.out)"
     status=1
   fi
 done

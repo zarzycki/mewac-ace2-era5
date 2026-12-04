@@ -1,7 +1,11 @@
 # Machine settings: Mac Studio (Apple M1 Ultra, MPS). See README-mac.md.
 
-# Holds checkpoint/, data/ (forcing + ICs) and output/ (raw experiment dirs).
-ACE2_ROOT=/Users/cmz5202/Software/HyperFORMANCE/ace2-era5
+# Scratch for everything a run writes: output/ (raw experiment dirs and
+# restarts), logs/, tempest/, saved_*/.
+ACE2_OUTPUT=/Users/cmz5202/Software/HyperFORMANCE/ace2-era5
+
+# Starter data, only read: checkpoint/, forcing_data/, initial_conditions/.
+ACE2_DATA="${ACE2_OUTPUT}/data"
 
 # Per-member archive (run-ace2-multi-year.sh). EXTERNAL_MOUNT, if set, must exist.
 EXTERNAL_MOUNT=/Volumes/ACE2-ERA5

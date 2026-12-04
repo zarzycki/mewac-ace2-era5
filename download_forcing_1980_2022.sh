@@ -4,7 +4,7 @@
 set -u
 
 source "$(dirname "$0")/machines/${ACE2_MACHINE:?set ACE2_MACHINE to a file in machines/, e.g. pm-gpu}.sh"
-DEST="${ACE2_ROOT}/data/forcing_data"
+DEST="${ACE2_DATA}/forcing_data"
 BASE="https://huggingface.co/allenai/ACE2-ERA5/resolve/main/forcing_data"
 mkdir -p "$DEST"
 cd "$DEST" || exit 1

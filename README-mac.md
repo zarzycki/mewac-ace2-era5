@@ -106,7 +106,8 @@ The scripts take this machine's values from
 
 | Setting | Value on this Mac |
 |---|---|
-| `ACE2_ROOT` (holds `checkpoint/`, `data/`, `output/`) | `/Users/cmz5202/Software/HyperFORMANCE/ace2-era5` |
+| `ACE2_OUTPUT` (scratch: `output/`, `logs/`, `tempest/`, `saved_*/`) | `/Users/cmz5202/Software/HyperFORMANCE/ace2-era5` |
+| `ACE2_DATA` (starter data: `checkpoint/`, `forcing_data/`, `initial_conditions/`) | `${ACE2_OUTPUT}/data` |
 | Conda init (`ace2_activate`) | `/Users/cmz5202/miniconda3/etc/profile.d/conda.sh`, env `ace2` |
 | `TEMPESTEXTREMESDIR` | `/Users/cmz5202/miniconda3/envs/ace2/` |
 | `EXTERNAL_MOUNT` / `EXTERNAL_DIR` | `/Volumes/ACE2-ERA5`, runs under `/Volumes/ACE2-ERA5/ace2-era5/run_<ID>/` |

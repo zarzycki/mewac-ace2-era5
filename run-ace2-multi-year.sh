@@ -54,7 +54,7 @@ set -e
 #     logs/     diagnostics/segment_XXXX/ (diagnostics_logger.sh) and
 #               fme/{spinup,segment_XXXX}/*.log (fme's own logs)
 #
-# While running, diagnostics are written locally to logs/run_<ITERATION>/
+# While running, diagnostics are written locally to ${ACE2_OUTPUT}/logs/run_<ITERATION>/
 # and moved to the external drive at the end.
 
 # Read iteration
@@ -70,7 +70,7 @@ START_YEAR=1980
 END_YEAR=2022
 SPINUP_STEPS=124       # 1979-12-01T00:00:00 -> 1980-01-01T00:00:00 (31 days of December)
 
-# Machine-specific paths and settings (ACE2_ROOT, EXTERNAL_DIR, FME_ENV, ...).
+# Machine-specific paths and settings (ACE2_OUTPUT, EXTERNAL_DIR, FME_ENV, ...).
 if [[ -z "${ACE2_MACHINE:-}" ]]; then
   echo "ERROR: Set ACE2_MACHINE to a machine name, e.g. pm-gpu" >&2
   exit 1
@@ -95,14 +95,14 @@ ace2_activate
 export MPLBACKEND=Agg
 
 # Build directories
-EXPERIMENT_DIR="${ACE2_ROOT}/output/pressure_level_${ITERATION}"
+EXPERIMENT_DIR="${ACE2_OUTPUT}/output/pressure_level_${ITERATION}"
 SPINUP_DIR="${EXPERIMENT_DIR}/spinup"
 EXTERNAL_RUN_DIR="${EXTERNAL_DIR}/run_${ITERATION}"
 EXTERNAL_OUTPUT_DIR="${EXTERNAL_RUN_DIR}/output"
 EXTERNAL_IC_DIR="${EXTERNAL_RUN_DIR}/ic"
 EXTERNAL_TRACKS_DIR="${EXTERNAL_RUN_DIR}/tracks"
 EXTERNAL_LOG_DIR="${EXTERNAL_RUN_DIR}/logs"
-LOCAL_LOG_DIR="logs/run_${ITERATION}"
+LOCAL_LOG_DIR="${ACE2_OUTPUT}/logs/run_${ITERATION}"
 mkdir -p "$EXTERNAL_OUTPUT_DIR" "$EXTERNAL_IC_DIR" "$EXTERNAL_TRACKS_DIR" \
   "${EXTERNAL_LOG_DIR}/diagnostics" "${EXTERNAL_LOG_DIR}/fme"
 
@@ -113,7 +113,7 @@ if ! { touch "${EXTERNAL_RUN_DIR}/.write_test" && rm -f "${EXTERNAL_RUN_DIR}/.wr
 fi
 
 # --- Make sure forcing data covers the whole requested span before starting ---
-FORCING_DIR="${ACE2_ROOT}/data/forcing_data"
+FORCING_DIR="${ACE2_DATA}/forcing_data"
 missing_forcing=""
 for year in $(seq "$START_YEAR" "$END_YEAR"); do
   [ -f "${FORCING_DIR}/forcing_${year}.nc" ] || missing_forcing="${missing_forcing} ${year}"
@@ -125,8 +125,9 @@ fi
 
 # --- Make an ensemble member: perturbed copy of ic_1979.nc for the spin-up ---
 # Only generated once per ITERATION, so a resumed run keeps the same member.
-IC_DIR="${ACE2_ROOT}/data/initial_conditions"
-IC_PATH="${IC_DIR}/ic_1979_v${ITERATION}.nc"
+# Written straight into the member's archive: ACE2_DATA may be shared and
+# read-only.
+IC_PATH="${EXTERNAL_IC_DIR}/ic_1979_v${ITERATION}.nc"
 
 if [ -f "$IC_PATH" ]; then
   echo "=== Ensemble member IC already exists: ${IC_PATH} ==="
@@ -136,11 +137,9 @@ else
   # ensemble members. cksum works for any ID string, numeric or not.
   SEED=$(( $(date +%s) + $(printf '%s' "$ITERATION" | cksum | cut -d' ' -f1) ))
   echo "=== Making ensemble member IC ${IC_PATH} (seed ${SEED}) ==="
-  python3 make_ensemble_member.py "${IC_DIR}/ic_1979.nc" --output "$IC_PATH" --seed "$SEED"
+  python3 make_ensemble_member.py "${ACE2_DATA}/initial_conditions/ic_1979.nc" --output "$IC_PATH" --seed "$SEED"
   printf "source: ic_1979.nc\nseed: %s\n" "$SEED" > "${EXTERNAL_IC_DIR}/seed.txt"
 fi
-# Archive the member's IC so an interrupted first run still gets it copied.
-rsync -a "$IC_PATH" "${EXTERNAL_IC_DIR}/"
 
 # --- Throwaway spin-up config (never mutate the committed CONFIG file) ---
 RESOLVED_CONFIG_DIR=$(mktemp -d)
@@ -150,7 +149,7 @@ SPINUP_CONFIG="${RESOLVED_CONFIG_DIR}/spinup.yaml"
 # December-1979 spin-up, starting from the perturbed ic_1979_v<ITERATION>.nc,
 # its own folder. We only need its restart.nc, so don't bother writing
 # prediction/monthly files.
-python3 resolve_config.py "$CONFIG" "$SPINUP_CONFIG" --ace2-root "$ACE2_ROOT" \
+python3 resolve_config.py "$CONFIG" "$SPINUP_CONFIG" --ace2-data "$ACE2_DATA" \
   experiment_dir="$SPINUP_DIR" \
   initial_condition.path="$IC_PATH" \
   n_forward_steps="$SPINUP_STEPS" \
@@ -209,7 +208,7 @@ for idx in $(seq 0 $((N_YEARS - 1))); do
     # restart.nc has a single timestep, so initial_condition is replaced whole to
     # drop start_indices (it would try to match the template's 1979-12-01 start
     # time and fail).
-    python3 resolve_config.py "$CONFIG" "$year_config" --ace2-root "$ACE2_ROOT" \
+    python3 resolve_config.py "$CONFIG" "$year_config" --ace2-data "$ACE2_DATA" \
       experiment_dir="$seg" \
       n_forward_steps="$year_steps" \
       initial_condition="{path: $prev_restart, engine: netcdf4}"
@@ -255,7 +254,7 @@ export PATHTOFILES_OVERRIDE="${EXTERNAL_OUTPUT_DIR}/"
 time bash tempest.sh "$ITERATION"
 unset PATHTOFILES_OVERRIDE
 
-mv -v trajectories.txt."${ITERATION}".* "$EXTERNAL_TRACKS_DIR"   # only this member's (others may run concurrently)
+mv -v "${ACE2_OUTPUT}/tempest/trajectories.txt.${ITERATION}".* "$EXTERNAL_TRACKS_DIR"   # only this member's (others may run concurrently)
 
 # --- Archive logs: diagnostics_logger output, plus fme's own *.log files from
 # EXPERIMENT_DIR (which is about to be deleted). Guarded so a resumed run whose

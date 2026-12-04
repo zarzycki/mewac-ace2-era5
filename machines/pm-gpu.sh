@@ -1,11 +1,16 @@
 # Machine settings: NERSC Perlmutter GPU nodes (A100). See README-pm-gpu.md
 
-# Holds checkpoint/, data/ (forcing + ICs) and output/ (raw experiment dirs).
-ACE2_ROOT=/pscratch/sd/c/czarzyck/ace2-era5
+# Scratch for everything a run writes: output/ (raw experiment dirs and
+# restarts), archive/ (EXTERNAL_DIR below), logs/, tempest/, saved_*/.
+ACE2_OUTPUT=/pscratch/sd/c/czarzyck/ace2-era5
+
+# Starter data, only read: checkpoint/, forcing_data/, initial_conditions/.
+# Shared with other Perlmutter users (m2637); nothing writes here.
+ACE2_DATA=/global/cfs/cdirs/m2637/ace2_forcing/ace2-era5/data
 
 # Per-member archive (run-ace2-multi-year.sh). No external drive here.
 EXTERNAL_MOUNT=""
-EXTERNAL_DIR="${ACE2_ROOT}/archive"
+EXTERNAL_DIR="${ACE2_OUTPUT}/archive"
 
 # DetectNodes/StitchNodes live in ${TEMPESTEXTREMESDIR}/bin (Cray-MPICH build).
 TEMPESTEXTREMESDIR=/global/homes/c/czarzyck/sw/tempestextremes/

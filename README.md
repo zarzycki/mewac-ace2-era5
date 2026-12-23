@@ -229,8 +229,8 @@ as `ak_0..ak_8`/`bk_0..bk_8` in every `forcing_*.nc` file:
 
 \* Interface pressure is just an example column!!
 
-Layer midpoints (where `air_temperature_N` etc. live) at that same reference
-pressure:
+Layer midpoints at that same reference pressure (`air_temperature_N` etc. are
+means over the whole layer, not values at the midpoint):
 
 | Level index | Midpoint pressure (hPa)* | Roughly |
 |---|---|---|
@@ -254,9 +254,9 @@ CyMeP-style TC tracking wants `PSL`, `U850`, `V850`, `Z300`, `Z500`, `T400`,
 |---|---|---|
 | `PRATEsfc` | direct | native output |
 | `Z500` | direct (renamed) | native `h500` *is* 500 hPa geopotential height |
-| `T400`, `U850`, `V850` | derived | log-pressure linear interpolation between the two bracketing hybrid levels |
+| `T400`, `U850`, `V850` | derived | smooth profile fit to the 8 layer means, evaluated at the target pressure |
 | `Z300` | derived | hypsometric integration from `h500` up to 300 hPa |
-| `PSL` | derived | surface pressure reduced to sea level via a standard lapse rate |
+| `PSL` | derived | surface pressure reduced to sea level (Trenberth et al. 1993), smoothed over land |
 
 The derivation needs per-gridpoint layer pressures (from `ak`/`bk` and
 `PRESsfc`) and surface elevation `HGTsfc`. Both static fields are read from
@@ -277,15 +277,27 @@ The module docstring has the current variable list. Native variables can
 be copied straight through with no derivation code via `PASSTHROUGH_VARS`.
 Implementation notes:
 
-- `T400`/`U850`/`V850`: log-pressure linear interpolation between the two
-  model levels bracketing the target pressure.
+- `T400`/`Q600`/`U`/`V` (`interp_layer_means`): ACE2's level fields are
+  mass-weighted layer means, not midpoint values, so a smooth profile that
+  preserves each layer mean is fit and read at the target pressure. `T400` is
+  fit as a departure from a global-mean ERA5 profile (`T_CLIM`). Points are
+  NaN only where the target is below ground. Output made before this change used
+  log-pressure linear interpolation between midpoints; don't mix the two in one
+  analysis or set of TC tracks.
+  Layer-mean reference: `_vertical_coarsen` in ai2cm/ace's
+  [ERA5 pipeline](https://github.com/ai2cm/ace/blob/main/scripts/era5/pipeline/xr-beam-pipeline.py)
+  (pressure-weighted mean of ERA5's 137 model levels; its layer boundaries match
+  our `ak`/`bk`). See also Section 4.2 of the
+  [ACE2 paper](https://arxiv.org/html/2411.11268v1).
 - `Z300`: anchored at `h500` and integrated only over 500 -> 300 hPa. An
   earlier version integrated upward from `Z=HGTsfc` at the surface, which
   baked terrain grid noise into the result (over land, `Z300` grid-scale
   roughness was ~10x its ocean value and correlated 0.6 with terrain
   roughness). The `h500` anchor is only valid for targets <= 500 hPa.
-- `PSL`: lapse-rate hypsometric reduction (0.0065 K/m) using `TMP2m`. It
-  has no Mesinger-style correction, so expect a high-terrain artifact.
+- `PSL` (`sea_level_pressure`): Trenberth et al. (1993) reduction, as in CESM's
+  `cpslec`. Surface temperature is extrapolated from the lowest model level (not
+  `TMP2m`) at 0.0065 K/m, with limits for very warm and very cold columns. One
+  1-2-1 smoothing pass is then applied over land only.
 - `TPW`: total precipitable water, `(1/g) * sum_k q_k * dp_k` over the 8
   levels, in kg/m^2 (= mm).
 
@@ -362,17 +374,20 @@ Reverse-engineered from `ic_2020.nc`:
 
 ```
 p_interface[k](x,y) = ak[k] + bk[k] * PRESsfc(x,y)                 # k = 0..8
-p_level[k](x,y)      = 0.5 * (p_interface[k] + p_interface[k+1])   # k = 0..7
+X_layer[k](x,y)     = integral of X dp from p_interface[k] to p_interface[k+1]
+                      / (p_interface[k+1] - p_interface[k])        # k = 0..7
 ```
 
-The target pressure for level *k* is therefore not a single number. It
-moves with local surface pressure, most of all over high terrain. Procedure:
+Each model level is a mass-weighted mean over a layer, not a value at one
+pressure. The layer bounds move with local surface pressure, most of all over
+high terrain. Procedure:
 
 1. Get `ak`/`bk` from the checkpoint or any `forcing_*.nc`.
 2. Have (or derive) `PRESsfc(x,y)` on your source grid.
-3. Compute `p_level[k](x,y)` per gridpoint.
-4. Interpolate each variable in log-pressure to that per-gridpoint target.
-   This is the inverse of `interp_to_pressure` in `ace2_utils.py`.
+3. Compute `p_interface[k](x,y)` per gridpoint.
+4. Average each variable over each layer, weighted by pressure thickness. Do
+   not interpolate to the layer midpoint. `interp_layer_means` in
+   `ace2_utils.py` goes the other way (layer means to a pressure level).
 5. Regrid horizontally to the Gaussian 180x360 grid if needed.
 
 ## Ensemble runs and run scripts

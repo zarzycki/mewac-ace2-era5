@@ -6,9 +6,8 @@ pressure_levels_<span>_config.yaml for multi-year runs).
 
 Also passes through the full-column level fields (T, Q), PRESsfc, and the
 hybrid coefficients (ak, bk) unchanged, so anyone with the output file can
-derive T/Q at a pressure not in this script's fixed list themselves, via the
-same p_level[k] = 0.5*(ak[k]+bk[k]*PRESsfc + ak[k+1]+bk[k+1]*PRESsfc) and
-log-pressure interpolation this script uses internally (see README.md).
+derive T/Q at a pressure not in this script's fixed list themselves, via
+layer_pressures() and interp_layer_means() in ace2_utils.py (see README.md).
 
 ACE2-ERA5 predicts on 8 hybrid sigma-pressure levels (index 0 = TOA-most,
 index 7 = near-surface), not fixed pressure levels, so anything at a named
@@ -50,7 +49,7 @@ from ace2_utils import (
     LEVEL_PRESSURE_FORMULA,
     build_passthrough_vars,
     geopotential_height_at_pressure,
-    interp_to_pressure,
+    interp_layer_means,
     layer_pressures,
     sea_level_pressure,
     sea_surface_temperature,
@@ -111,18 +110,19 @@ p_int, p_mid = layer_pressures(presfc, ak, bk)
 # ====================================================================================
 
 print("Deriving T400...")
-t400 = interp_to_pressure(t_levels, p_mid, 400)
+t400 = interp_layer_means(t_levels, p_int, 400, use_t_clim=True)
 print("Deriving Q600...")
-q600 = interp_to_pressure(q_levels, p_mid, 600)
+q600 = interp_layer_means(q_levels, p_int, 600)
+q600 = np.maximum(q600, 0.0)   # fit can dip just below zero in very dry air
 print("Deriving U850, V850...")
-u850 = interp_to_pressure(u_levels, p_mid, 850)
-v850 = interp_to_pressure(v_levels, p_mid, 850)
+u850 = interp_layer_means(u_levels, p_int, 850)
+v850 = interp_layer_means(v_levels, p_int, 850)
 print("Deriving U500, V500...")
-u500 = interp_to_pressure(u_levels, p_mid, 500)
-v500 = interp_to_pressure(v_levels, p_mid, 500)
+u500 = interp_layer_means(u_levels, p_int, 500)
+v500 = interp_layer_means(v_levels, p_int, 500)
 print("Deriving U250, V250...")
-u250 = interp_to_pressure(u_levels, p_mid, 250)
-v250 = interp_to_pressure(v_levels, p_mid, 250)
+u250 = interp_layer_means(u_levels, p_int, 250)
+v250 = interp_layer_means(v_levels, p_int, 250)
 print("Deriving Z300 (hydrostatic integration anchored at h500)...")
 z300 = geopotential_height_at_pressure(t_levels, q_levels, p_int, h500, 300)
 print("Deriving PSL (Trenberth et al. 1993 reduction from the lowest level, 1-2-1 smoothed over land)...")
@@ -149,8 +149,8 @@ passthrough = build_passthrough_vars(ds, PASSTHROUGH_VARS)
 
 # Full-column T and Q, plus PRESsfc and the hybrid coefficients, so anyone
 # with this output file can derive T/Q at a pressure not covered above
-# (p_level[k] = 0.5*(p_interface[k] + p_interface[k+1]), p_interface[k] =
-# ak[k] + bk[k]*PRESsfc -- see README.md). t_levels/q_levels are
+# (interp_layer_means, with p_interface[k] = ak[k] + bk[k]*PRESsfc -- see
+# README.md). t_levels/q_levels are
 # stacked level-first (lev, sample, time, lat, lon) for the math above;
 # moveaxis puts lev in the time x lev x lat x lon order requested here.
 level_dims = ds["PRESsfc"].dims[:2] + ("lev",) + ds["PRESsfc"].dims[2:]
@@ -208,6 +208,12 @@ out["time"] = ("time", out["valid_time"].values / 1000000.0, {
     "calendar": "proleptic_gregorian",
 })
 out["time"].encoding["_FillValue"] = None   # coordinate variable: no fill value
+
+# Write all gridded fields as floats. The derivations run in double (ak/bk are
+# double), but coordinates and ak/bk are the only things that need to stay that way
+for name in out.data_vars:
+    if "lat" in out[name].dims:
+        out[name] = out[name].astype("float32")
 
 # time as the record dimension, so per-year files can be concatenated
 out.to_netcdf(out_path, unlimited_dims=["time"])

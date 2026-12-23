@@ -1,6 +1,6 @@
 """
 Shared functions for deriving fields from ACE2-ERA5 output: hybrid-level
-pressures, log-pressure interpolation, geopotential height, sea-level
+pressures, interpolation to pressure levels, geopotential height, sea-level
 pressure, precipitable water, SST masking and variable passthrough.
 
 ACE2-ERA5 has 8 hybrid sigma-pressure levels, index 0 = TOA-most,
@@ -16,6 +16,21 @@ G = 9.80665       # m/s^2
 RD = 287.05       # J/(kg K), dry air gas constant
 LAPSE_RATE = 0.0065  # K/m, standard atmosphere lapse rate, used for the PSL reduction
 LAND_FRACTION_THRESHOLD = 0.5      # gridpoints at/above this are masked out of SST
+
+# Global/annual-mean ERA5 temperature profile (8 years from 1981-1996), the "first guess"
+# for interpolating T in interp_layer_means(). Pressures in hPa, temperatures in K.
+T_CLIM_PLEV = np.array([
+    1., 2., 3., 5., 7., 10., 20., 30., 50., 70.,
+    100., 125., 150., 175., 200., 225., 250., 300., 350., 400.,
+    450., 500., 550., 600., 650., 700., 750., 775., 800., 825.,
+    850., 875., 900., 925., 950., 975., 1000.,
+])
+T_CLIM = np.array([
+    262.1, 260.2, 253.2, 240.4, 233.2, 228.8, 222.0, 217.6, 212.0, 207.4,
+    205.1, 207.8, 211.5, 215.1, 218.4, 221.9, 225.5, 233.2, 240.6, 247.4,
+    253.3, 258.4, 262.8, 266.7, 270.3, 273.5, 276.4, 277.7, 278.9, 280.0,
+    281.0, 282.0, 283.0, 284.0, 285.2, 286.6, 288.2,
+])
 
 # Written into ak/bk/PRESsfc/T/Q's netCDF attrs so the formula travels with the
 # file -- layer_pressures() below has the same formula in code.
@@ -42,25 +57,115 @@ def layer_pressures(presfc, ak, bk):
     return p_int, p_mid
 
 
-def interp_to_pressure(field_levels, p_mid, target_hpa):
-    """Linear-in-log-p interpolation of a level-indexed field to a target pressure.
+# ====================================================================================
+# Interpolation from layer means to pressure levels
+# ====================================================================================
 
-    field_levels: (8, ..., lat, lon) stacked level 0..7 (TOA -> surface)
-    p_mid: (8, ..., lat, lon) matching midpoint pressures (Pa)
-    target_hpa: scalar target pressure in hPa
+def clim_layer_means(p_int):
+    """Average the T_CLIM profile over each model layer.
+
+    INPUTS:
+    p_int = (nlev+1, ...) interface pressures (Pa), interface 0 = TOA
+
+    RETURNS:
+    (nlev, ...) mass-weighted layer means of T_CLIM (K)
+    """
+    # integrate T_CLIM dp downward from p = 0 on a fine (0.5 hPa) grid
+    p_fine = np.arange(0.0, 110001.0, 50.0)
+    t_fine = np.interp(p_fine, T_CLIM_PLEV * 100.0, T_CLIM)
+    dp = p_fine[1] - p_fine[0]
+    t_cum = np.concatenate([[0.0], np.cumsum(0.5 * (t_fine[:-1] + t_fine[1:]) * dp)])
+
+    # layer mean = (integral at bottom - integral at top) / layer thickness
+    t_cum_int = np.interp(p_int, p_fine, t_cum)
+    return np.diff(t_cum_int, axis=0) / np.diff(p_int, axis=0)
+
+
+def layer_edge_values(field_levels, p_int):
+    """Field values at the layer interfaces, given only the layer means.
+
+    Each layer gets a parabola whose mean equals the layer mean. Requiring the
+    value and slope to match across every interface gives one equation per
+    interface, i.e., a tridiagonal system, solved here with the Thomas algorithm.
+
+    INPUTS:
+    field_levels = (nlev, ...) layer means
+    p_int = (nlev+1, ...) interface pressures (Pa)
+
+    RETURNS:
+    edge = (nlev+1, ...) field values at the interfaces
+    """
+    nlev = field_levels.shape[0]
+    nlevp1 = nlev + 1
+    rdp = 1.0 / np.diff(p_int, axis=0)   # 1/thickness of each layer
+
+    # Build the matrix. Each layer contributes to the interface above and below it.
+    # (the profile is assumed to have zero slope at the TOA and surface)
+    diag = np.zeros(p_int.shape)
+    edge = np.zeros(p_int.shape)         # starts as the right-hand side
+    for kk in range(nlev):
+        diag[kk] += 2.0 * rdp[kk]
+        diag[kk + 1] += 2.0 * rdp[kk]
+        edge[kk] += 3.0 * field_levels[kk] * rdp[kk]
+        edge[kk + 1] += 3.0 * field_levels[kk] * rdp[kk]
+
+    # forward sweep, TOA -> surface
+    for kk in range(1, nlevp1):
+        fac = rdp[kk - 1] / diag[kk - 1]
+        diag[kk] -= fac * rdp[kk - 1]
+        edge[kk] -= fac * edge[kk - 1]
+
+    # back substitution, surface -> TOA
+    edge[nlev] /= diag[nlev]
+    for kk in range(nlev - 1, -1, -1):
+        edge[kk] = (edge[kk] - rdp[kk] * edge[kk + 1]) / diag[kk]
+
+    return edge
+
+
+def interp_layer_means(field_levels, p_int, target_hpa, use_t_clim=False):
+    """Interpolate a field on the model layers to a target pressure.
+
+    ACE2's level fields are mass-weighted means over each layer, NOT values at the
+    layer midpoint. Drawing straight lines between them cuts off any curvature, e.g.,
+    weakens the jet and moistens Q600. Here we fit a smooth profile that gives back
+    the layer means exactly, then read it at the target.
+
+    INPUTS:
+    field_levels = (nlev, ..., lat, lon) layer means, level 0 = TOA
+    p_int = (nlev+1, ..., lat, lon) interface pressures (Pa) from layer_pressures
+    target_hpa = scalar target pressure (hPa)
+    use_t_clim = True -> fit the departure from T_CLIM instead of the full field.
+                 Use for temperature ONLY (T bends too sharply for 8 layers)
+
+    RETURNS:
+    out = (..., lat, lon) field at target_hpa, NaN where the target is below ground
     """
     target_pa = target_hpa * 100.0
-    log_p = np.log(p_mid)
-    log_target = np.log(target_pa)
-
-    n_levels = field_levels.shape[0]
+    nlev = field_levels.shape[0]
     out = np.full(field_levels.shape[1:], np.nan, dtype=field_levels.dtype)
-    for i in range(n_levels - 1):
-        lo, hi = log_p[i], log_p[i + 1]
-        w = (log_target - lo) / (hi - lo)
-        bracket = (log_target >= lo) & (log_target <= hi)
-        interp = field_levels[i] + w * (field_levels[i + 1] - field_levels[i])
-        out = np.where(bracket, interp, out)
+
+    # Loop over everything but lev/lat/lon (i.e., sample, time) to keep memory small
+    for ii in np.ndindex(field_levels.shape[1:-2]):
+        pint = p_int[(slice(None),) + ii]
+        lev_mean = field_levels[(slice(None),) + ii]
+        if use_t_clim:
+            lev_mean = lev_mean - clim_layer_means(pint)
+
+        edge = layer_edge_values(lev_mean, pint)
+
+        for kk in range(nlev):
+            # frac = 0 at the top of layer kk, 1 at the bottom
+            frac = (target_pa - pint[kk]) / (pint[kk + 1] - pint[kk])
+            in_layer = (frac >= 0.0) & (frac <= 1.0)
+            curv = 6.0 * lev_mean[kk] - 3.0 * (edge[kk] + edge[kk + 1])
+            val = edge[kk] + frac * (edge[kk + 1] - edge[kk] + curv * (1.0 - frac))
+            out[ii] = np.where(in_layer, val, out[ii])
+
+    if use_t_clim:
+        # add the first guess back in at the target level
+        out += np.interp(target_hpa, T_CLIM_PLEV, T_CLIM).astype(out.dtype)
+
     return out
 
 

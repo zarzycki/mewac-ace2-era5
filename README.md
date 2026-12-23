@@ -279,9 +279,10 @@ Implementation notes:
 
 - `T400`/`Q600`/`U`/`V` (`interp_layer_means`): ACE2's level fields are
   mass-weighted layer means, not midpoint values, so a smooth profile that
-  preserves each layer mean is fit and read at the target pressure. `T400` is
-  fit as a departure from a global-mean ERA5 profile (`T_CLIM`). Points are
-  NaN only where the target is below ground. Output made before this change used
+  preserves each layer mean is fit and read at the target pressure. For `T400`
+  the fit is done in `p^(R*lapse/g)`, where temperature is a straight line if the
+  lapse rate is constant (0.0065 K/m, as for `PSL`). Points are NaN only where
+  the target is below ground. Output made before this change used
   log-pressure linear interpolation between midpoints; don't mix the two in one
   analysis or set of TC tracks.
   Layer-mean reference: `_vertical_coarsen` in ai2cm/ace's

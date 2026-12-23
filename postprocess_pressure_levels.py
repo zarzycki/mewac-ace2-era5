@@ -110,7 +110,7 @@ p_int, p_mid = layer_pressures(presfc, ak, bk)
 # ====================================================================================
 
 print("Deriving T400...")
-t400 = interp_layer_means(t_levels, p_int, 400, use_t_clim=True)
+t400 = interp_layer_means(t_levels, p_int, 400, is_temp=True)
 print("Deriving Q600...")
 q600 = interp_layer_means(q_levels, p_int, 600)
 q600 = np.maximum(q600, 0.0)   # fit can dip just below zero in very dry air

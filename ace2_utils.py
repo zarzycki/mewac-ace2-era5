@@ -14,23 +14,8 @@ import numpy as np
 
 G = 9.80665       # m/s^2
 RD = 287.05       # J/(kg K), dry air gas constant
-LAPSE_RATE = 0.0065  # K/m, standard atmosphere lapse rate, used for the PSL reduction
+LAPSE_RATE = 0.0065  # K/m, standard atmosphere lapse rate, used for PSL and T400
 LAND_FRACTION_THRESHOLD = 0.5      # gridpoints at/above this are masked out of SST
-
-# Global/annual-mean ERA5 temperature profile (8 years from 1981-1996), the "first guess"
-# for interpolating T in interp_layer_means(). Pressures in hPa, temperatures in K.
-T_CLIM_PLEV = np.array([
-    1., 2., 3., 5., 7., 10., 20., 30., 50., 70.,
-    100., 125., 150., 175., 200., 225., 250., 300., 350., 400.,
-    450., 500., 550., 600., 650., 700., 750., 775., 800., 825.,
-    850., 875., 900., 925., 950., 975., 1000.,
-])
-T_CLIM = np.array([
-    262.1, 260.2, 253.2, 240.4, 233.2, 228.8, 222.0, 217.6, 212.0, 207.4,
-    205.1, 207.8, 211.5, 215.1, 218.4, 221.9, 225.5, 233.2, 240.6, 247.4,
-    253.3, 258.4, 262.8, 266.7, 270.3, 273.5, 276.4, 277.7, 278.9, 280.0,
-    281.0, 282.0, 283.0, 284.0, 285.2, 286.6, 288.2,
-])
 
 # Written into ak/bk/PRESsfc/T/Q's netCDF attrs so the formula travels with the
 # file -- layer_pressures() below has the same formula in code.
@@ -61,69 +46,84 @@ def layer_pressures(presfc, ak, bk):
 # Interpolation from layer means to pressure levels
 # ====================================================================================
 
-def clim_layer_means(p_int):
-    """Average the T_CLIM profile over each model layer.
+def fit_layer_profile(field_levels, p_int, is_temp=False):
+    """Fit a smooth vertical profile to a set of layer means.
 
-    INPUTS:
-    p_int = (nlev+1, ...) interface pressures (Pa), interface 0 = TOA
-
-    RETURNS:
-    (nlev, ...) mass-weighted layer means of T_CLIM (K)
-    """
-    # integrate T_CLIM dp downward from p = 0 on a fine (0.5 hPa) grid
-    p_fine = np.arange(0.0, 110001.0, 50.0)
-    t_fine = np.interp(p_fine, T_CLIM_PLEV * 100.0, T_CLIM)
-    dp = p_fine[1] - p_fine[0]
-    t_cum = np.concatenate([[0.0], np.cumsum(0.5 * (t_fine[:-1] + t_fine[1:]) * dp)])
-
-    # layer mean = (integral at bottom - integral at top) / layer thickness
-    t_cum_int = np.interp(p_int, p_fine, t_cum)
-    return np.diff(t_cum_int, axis=0) / np.diff(p_int, axis=0)
-
-
-def layer_edge_values(field_levels, p_int):
-    """Field values at the layer interfaces, given only the layer means.
-
-    Each layer gets a parabola whose mean equals the layer mean. Requiring the
-    value and slope to match across every interface gives one equation per
-    interface, i.e., a tridiagonal system, solved here with the Thomas algorithm.
+    Each layer gets a parabola in x whose mass-weighted mean equals the layer mean:
+        val = edge_top + frac * (edge_bot - edge_top) + curv * frac * (1 - frac)
+    where frac goes from 0 (top of layer) to 1 (bottom). Requiring the value and
+    slope to match across every interface gives one equation per interface, i.e.,
+    a tridiagonal system, solved here with the Thomas algorithm.
 
     INPUTS:
     field_levels = (nlev, ...) layer means
     p_int = (nlev+1, ...) interface pressures (Pa)
+    is_temp = False -> x = p
+              True  -> x = p**(RD*LAPSE_RATE/G). Temperature is a straight line in
+                       this x if the lapse rate is constant
 
     RETURNS:
+    x_int = (nlev+1, ...) x at the interfaces
     edge = (nlev+1, ...) field values at the interfaces
+    curv = (nlev, ...) curvature term for each layer
     """
     nlev = field_levels.shape[0]
     nlevp1 = nlev + 1
-    rdp = 1.0 / np.diff(p_int, axis=0)   # 1/thickness of each layer
+
+    expo = RD * LAPSE_RATE / G if is_temp else 1.0
+    x_int = p_int ** expo
+    dx = np.diff(x_int, axis=0)
+    dp = np.diff(p_int, axis=0)
+
+    # mass-weighted layer means of x and x**2, then of frac and frac**2
+    x_mean = np.diff(p_int * x_int, axis=0) / ((expo + 1.0) * dp)
+    x2_mean = np.diff(p_int * x_int ** 2, axis=0) / ((2.0 * expo + 1.0) * dp)
+    frac_mean = (x_mean - x_int[:-1]) / dx
+    frac2_mean = (x2_mean - 2.0 * x_int[:-1] * x_mean + x_int[:-1] ** 2) / dx ** 2
+    fac = 1.0 / (frac_mean - frac2_mean)   # = 6 if x = p
 
     # Build the matrix. Each layer contributes to the interface above and below it.
-    # (the profile is assumed to have zero slope at the TOA and surface)
+    # As is, this gives zero slope at the TOA and surface.
+    lower = np.zeros(p_int.shape)
     diag = np.zeros(p_int.shape)
+    upper = np.zeros(p_int.shape)
     edge = np.zeros(p_int.shape)         # starts as the right-hand side
     for kk in range(nlev):
-        diag[kk] += 2.0 * rdp[kk]
-        diag[kk + 1] += 2.0 * rdp[kk]
-        edge[kk] += 3.0 * field_levels[kk] * rdp[kk]
-        edge[kk + 1] += 3.0 * field_levels[kk] * rdp[kk]
+        diag[kk] += (fac[kk] * (1.0 - frac_mean[kk]) + 1.0) / dx[kk]
+        upper[kk] = (fac[kk] * frac_mean[kk] - 1.0) / dx[kk]
+        lower[kk + 1] = (fac[kk] * (1.0 - frac_mean[kk]) - 1.0) / dx[kk]
+        diag[kk + 1] += (fac[kk] * frac_mean[kk] + 1.0) / dx[kk]
+        edge[kk] += fac[kk] * field_levels[kk] / dx[kk]
+        edge[kk + 1] += fac[kk] * field_levels[kk] / dx[kk]
+
+    if is_temp:
+        # T keeps changing right down to the surface, so zero slope makes no sense.
+        # Use a constant lapse rate (curv = 0) in the first and last layer instead.
+        diag[0] = 1.0 - frac_mean[0]
+        upper[0] = frac_mean[0]
+        edge[0] = field_levels[0]
+        lower[nlev] = 1.0 - frac_mean[nlev - 1]
+        diag[nlev] = frac_mean[nlev - 1]
+        edge[nlev] = field_levels[nlev - 1]
 
     # forward sweep, TOA -> surface
     for kk in range(1, nlevp1):
-        fac = rdp[kk - 1] / diag[kk - 1]
-        diag[kk] -= fac * rdp[kk - 1]
-        edge[kk] -= fac * edge[kk - 1]
+        ratio = lower[kk] / diag[kk - 1]
+        diag[kk] -= ratio * upper[kk - 1]
+        edge[kk] -= ratio * edge[kk - 1]
 
     # back substitution, surface -> TOA
     edge[nlev] /= diag[nlev]
     for kk in range(nlev - 1, -1, -1):
-        edge[kk] = (edge[kk] - rdp[kk] * edge[kk + 1]) / diag[kk]
+        edge[kk] = (edge[kk] - upper[kk] * edge[kk + 1]) / diag[kk]
 
-    return edge
+    # curvature needed for each parabola to give back its layer mean
+    curv = fac * (field_levels - edge[:-1] - frac_mean * (edge[1:] - edge[:-1]))
+
+    return x_int, edge, curv
 
 
-def interp_layer_means(field_levels, p_int, target_hpa, use_t_clim=False):
+def interp_layer_means(field_levels, p_int, target_hpa, is_temp=False):
     """Interpolate a field on the model layers to a target pressure.
 
     ACE2's level fields are mass-weighted means over each layer, NOT values at the
@@ -135,36 +135,28 @@ def interp_layer_means(field_levels, p_int, target_hpa, use_t_clim=False):
     field_levels = (nlev, ..., lat, lon) layer means, level 0 = TOA
     p_int = (nlev+1, ..., lat, lon) interface pressures (Pa) from layer_pressures
     target_hpa = scalar target pressure (hPa)
-    use_t_clim = True -> fit the departure from T_CLIM instead of the full field.
-                 Use for temperature ONLY (T bends too sharply for 8 layers)
+    is_temp = True for temperature ONLY, see fit_layer_profile
 
     RETURNS:
     out = (..., lat, lon) field at target_hpa, NaN where the target is below ground
     """
     target_pa = target_hpa * 100.0
     nlev = field_levels.shape[0]
+    expo = RD * LAPSE_RATE / G if is_temp else 1.0
     out = np.full(field_levels.shape[1:], np.nan, dtype=field_levels.dtype)
 
     # Loop over everything but lev/lat/lon (i.e., sample, time) to keep memory small
     for ii in np.ndindex(field_levels.shape[1:-2]):
         pint = p_int[(slice(None),) + ii]
         lev_mean = field_levels[(slice(None),) + ii]
-        if use_t_clim:
-            lev_mean = lev_mean - clim_layer_means(pint)
-
-        edge = layer_edge_values(lev_mean, pint)
+        x_int, edge, curv = fit_layer_profile(lev_mean, pint, is_temp)
 
         for kk in range(nlev):
+            in_layer = (target_pa >= pint[kk]) & (target_pa <= pint[kk + 1])
             # frac = 0 at the top of layer kk, 1 at the bottom
-            frac = (target_pa - pint[kk]) / (pint[kk + 1] - pint[kk])
-            in_layer = (frac >= 0.0) & (frac <= 1.0)
-            curv = 6.0 * lev_mean[kk] - 3.0 * (edge[kk] + edge[kk + 1])
-            val = edge[kk] + frac * (edge[kk + 1] - edge[kk] + curv * (1.0 - frac))
+            frac = (target_pa ** expo - x_int[kk]) / (x_int[kk + 1] - x_int[kk])
+            val = edge[kk] + frac * (edge[kk + 1] - edge[kk]) + curv[kk] * frac * (1.0 - frac)
             out[ii] = np.where(in_layer, val, out[ii])
-
-    if use_t_clim:
-        # add the first guess back in at the target level
-        out += np.interp(target_hpa, T_CLIM_PLEV, T_CLIM).astype(out.dtype)
 
     return out
 
